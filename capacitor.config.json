@@ -1,0 +1,13 @@
+{
+  "appId": "com.aetheros.agent",
+  "appName": "AetherOS",
+  "webDir": "dist",
+  "server": {
+    "androidScheme": "https",
+    "cleartext": true
+  },
+  "android": {
+    "backgroundColor": "#05050A",
+    "allowMixedContent": true
+  }
+}
