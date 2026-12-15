@@ -3,12 +3,14 @@ import { AnimatePresence, motion } from 'motion/react';
 import { WifiOff } from 'lucide-react';
 import { useOSStore } from './store/useOSStore';
 import { useOnlineStatus } from './hooks/usePWA';
+import { useWakeWordListener } from './hooks/useWakeWord';
 import { bridgeClient } from './services/bridgeClient';
 import { TopHeader } from './components/layout/TopHeader';
 import { LeftSidebar } from './components/layout/LeftSidebar';
 import { RightActivityDrawer } from './components/layout/RightActivityDrawer';
 import { SettingsModal } from './components/layout/SettingsModal';
 import { StartupSplash } from './components/layout/StartupSplash';
+import { CommandPalette } from './components/layout/CommandPalette';
 import { CommandHub } from './components/command/CommandHub';
 import { DeviceRemote } from './components/device/DeviceRemote';
 import { DevStudio } from './components/studio/DevStudio';
@@ -31,6 +33,7 @@ export default function App() {
   const setBridgeConnection = useOSStore((s) => s.setBridgeConnection);
   const addLog = useOSStore((s) => s.addLog);
   const isOnline = useOnlineStatus();
+  useWakeWordListener();
 
   useEffect(() => {
     void hydrateFromVault();
@@ -117,6 +120,9 @@ export default function App() {
       <AnimatePresence>
         {showSplash && <StartupSplash />}
       </AnimatePresence>
+
+      {/* Global Ctrl+K Spotlight Command Palette */}
+      <CommandPalette />
 
       {/* Settings & Guardrails Modal */}
       <SettingsModal />

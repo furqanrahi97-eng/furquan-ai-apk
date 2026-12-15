@@ -1,7 +1,8 @@
 import React, { useRef, useState } from 'react';
-import { Camera, Play, RotateCcw, Shield, Trash2, X } from 'lucide-react';
+import { Camera, Play, RotateCcw, Server, Shield, Trash2, X } from 'lucide-react';
 import { useOSStore } from '../../store/useOSStore';
 import { optimizePortraitFile } from '../../services/imageUtils';
+import { apiClient, getSavedApiBaseUrl, setSavedApiBaseUrl } from '../../services/apiClient';
 import type { PersonaId } from '../../types/os';
 
 const PERSONAS: Array<{ id: PersonaId; name: string; desc: string }> = [
@@ -37,6 +38,29 @@ export const SettingsModal: React.FC = () => {
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [uploadErr, setUploadErr] = useState('');
   const [imgFailed, setImgFailed] = useState(false);
+  const [apiBaseInput, setApiBaseInput] = useState(() => getSavedApiBaseUrl());
+  const [apiStatusMsg, setApiStatusMsg] = useState('');
+  const [testingApi, setTestingApi] = useState(false);
+
+  const handleSaveAndTestApi = async () => {
+    setTestingApi(true);
+    setApiStatusMsg('');
+    try {
+      const saved = setSavedApiBaseUrl(apiBaseInput);
+      setApiBaseInput(saved);
+      const res = await apiClient.checkHealth(saved || undefined);
+      setApiStatusMsg(
+        res.ok
+          ? `Connected! Backend healthy (${res.geminiReady ? 'Gemini Engine Active' : 'Standby'}).`
+          : 'Backend responded with an unexpected status.'
+      );
+      addLog('success', 'BACKEND', `Verified AetherOS AI server (${saved || 'local origin'}).`);
+    } catch (err) {
+      setApiStatusMsg(err instanceof Error ? err.message : 'Unable to reach backend URL.');
+    } finally {
+      setTestingApi(false);
+    }
+  };
 
   if (!settingsOpen) return null;
 
@@ -265,6 +289,37 @@ export const SettingsModal: React.FC = () => {
                 className="w-full bg-[#05050A] border border-white/[0.1] rounded-lg px-3 py-2 text-xs font-mono text-[#F8FAFC] focus:outline-none focus:border-[#00F0FF]"
               />
             </div>
+          </div>
+
+          {/* Android APK / Remote Cloud Backend Connector */}
+          <div className="p-3.5 rounded-xl bg-[#05050A]/70 border border-white/[0.08] space-y-2">
+            <div className="flex items-center gap-1.5 text-xs font-semibold text-[#F8FAFC]">
+              <Server className="w-3.5 h-3.5 text-[#00F0FF]" />
+              <span>AI Cloud Backend URL (For Standalone Android APK)</span>
+            </div>
+            <p className="text-[11px] text-[#94A3B8]">
+              Leave blank on web. When running the installed Android APK, enter your hosted AetherOS server URL to connect cloud Gemini AI.
+            </p>
+            <div className="flex items-center gap-2">
+              <input
+                type="url"
+                value={apiBaseInput}
+                onChange={(e) => setApiBaseInput(e.target.value)}
+                placeholder="https://your-aetheros-server.run.app"
+                className="flex-1 bg-[#0D1117] border border-white/[0.1] rounded-lg px-3 py-1.5 text-xs font-mono text-[#F8FAFC] focus:outline-none focus:border-[#00F0FF]"
+              />
+              <button
+                type="button"
+                disabled={testingApi}
+                onClick={() => void handleSaveAndTestApi()}
+                className="px-3 py-1.5 rounded-lg bg-[#00F0FF]/15 border border-[#00F0FF]/40 text-[#00F0FF] text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                {testingApi ? 'Testing...' : 'Save & Test'}
+              </button>
+            </div>
+            {apiStatusMsg && (
+              <p className="text-[11px] font-mono text-[#CBD5E1]">{apiStatusMsg}</p>
+            )}
           </div>
 
           <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/[0.08]">

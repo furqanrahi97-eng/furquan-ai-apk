@@ -7,6 +7,7 @@ import {
   Laptop,
   OctagonX,
   PanelRight,
+  Search,
   Settings,
   Shield,
   Smartphone,
@@ -36,6 +37,8 @@ export const TopHeader: React.FC = () => {
     setSelectedModel,
     triggerKillSwitch,
     setSettingsOpen,
+    setCommandPaletteOpen,
+    startupProfile,
     rightDrawerOpen,
     toggleRightDrawer,
     setActiveTab,
@@ -141,8 +144,20 @@ export const TopHeader: React.FC = () => {
           </span>
         </button>
 
-        {/* Right: Model Switcher, PWA Install, Kill Switch, Drawer, Settings */}
+        {/* Right: Quick Search, Model Switcher, PWA Install, Kill Switch, Drawer, Avatar & Settings */}
         <div className="flex items-center gap-2 shrink-0">
+          {/* Ctrl+K Spotlight Quick Launcher */}
+          <button
+            type="button"
+            onClick={() => setCommandPaletteOpen(true)}
+            title="Quick Command Palette (Ctrl+K)"
+            className="inline-flex items-center gap-2 px-2.5 h-9 rounded-lg bg-[#0D1117] border border-white/[0.08] hover:border-[#00F0FF]/45 text-xs text-[#94A3B8] hover:text-[#F8FAFC] transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Search className="w-3.5 h-3.5 text-[#00F0FF]" />
+            <span className="hidden 2xl:inline">Quick Run</span>
+            <kbd className="hidden sm:inline font-mono text-[10px] text-[#64748B]">⌘K</kbd>
+          </button>
+
           {/* Model Switcher */}
           <div className="relative">
             <button
@@ -222,15 +237,24 @@ export const TopHeader: React.FC = () => {
             <PanelRight className="w-4 h-4" />
           </button>
 
-          {/* Settings */}
+          {/* Owner Avatar / Settings Shortcut */}
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            aria-label="Open OS settings"
-            title="Settings & Guardrails"
-            className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-[#0D1117] border border-white/[0.08] text-[#94A3B8] hover:text-[#00F0FF] hover:border-[#00F0FF]/45 transition-colors cursor-pointer"
+            aria-label="Open profile and OS settings"
+            title={`${startupProfile.displayName || 'Owner'} · Settings & Identity`}
+            className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-[#0D1117] border border-white/[0.08] hover:border-[#00F0FF]/55 overflow-hidden transition-colors cursor-pointer shrink-0"
           >
-            <Settings className="w-4 h-4" />
+            {startupProfile.photoUrl ? (
+              <img
+                src={startupProfile.photoUrl}
+                alt={startupProfile.displayName}
+                referrerPolicy="no-referrer"
+                className="w-full h-full object-cover object-top"
+              />
+            ) : (
+              <Settings className="w-4 h-4 text-[#94A3B8]" />
+            )}
           </button>
         </div>
       </header>

@@ -24,6 +24,7 @@ import type {
 import { vaultDb, listStoredSecretIds } from '../services/vaultDb';
 import { bridgeClient } from '../services/bridgeClient';
 import { DEFAULT_STARTUP_PHOTO } from '../services/imageUtils';
+import { playKillSwitchTone } from '../services/soundFx';
 
 const STARTUP_PROFILE_KEY = 'aetheros_startup_profile_v1';
 
@@ -443,6 +444,8 @@ interface OSStore {
   sidebarCollapsed: boolean;
   rightDrawerOpen: boolean;
   settingsOpen: boolean;
+  commandPaletteOpen: boolean;
+  queuedCommand: string | null;
   ultraOled: boolean;
   startupProfile: StartupProfile;
   showSplash: boolean;
@@ -567,6 +570,9 @@ interface OSStore {
   resetStartupPhoto: () => void;
   dismissSplash: () => void;
   replaySplash: () => void;
+  setCommandPaletteOpen: (open: boolean) => void;
+  queueCommand: (cmd: string) => void;
+  clearQueuedCommand: () => void;
 }
 
 export const useOSStore = create<OSStore>((set, get) => ({
@@ -574,6 +580,8 @@ export const useOSStore = create<OSStore>((set, get) => ({
   sidebarCollapsed: false,
   rightDrawerOpen: true,
   settingsOpen: false,
+  commandPaletteOpen: false,
+  queuedCommand: null,
   ultraOled: false,
   startupProfile: initialStartupProfile,
   showSplash: initialStartupProfile.splashEnabled,
@@ -885,6 +893,7 @@ export const useOSStore = create<OSStore>((set, get) => ({
   },
 
   triggerKillSwitch: () => {
+    playKillSwitchTone();
     const ctrl = get().activeAbortController;
     if (ctrl) ctrl.abort();
     if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
@@ -1038,4 +1047,7 @@ export const useOSStore = create<OSStore>((set, get) => ({
 
   dismissSplash: () => set({ showSplash: false }),
   replaySplash: () => set({ settingsOpen: false, showSplash: true }),
+  setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
+  queueCommand: (queuedCommand) => set({ queuedCommand }),
+  clearQueuedCommand: () => set({ queuedCommand: null }),
 }));

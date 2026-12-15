@@ -51,8 +51,39 @@ export interface SwarmStepResponse {
   usage: TokenUsage;
 }
 
+const API_BASE_STORAGE_KEY = 'aetheros_api_base_url_v1';
+
+export function getSavedApiBaseUrl(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return (window.localStorage.getItem(API_BASE_STORAGE_KEY) ?? '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function setSavedApiBaseUrl(rawUrl: string): string {
+  const cleaned = rawUrl.trim().replace(/\/+$/, '');
+  if (!cleaned) {
+    window.localStorage.removeItem(API_BASE_STORAGE_KEY);
+    return '';
+  }
+  const parsed = new URL(cleaned);
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    throw new Error('Server URL must start with https:// or http://');
+  }
+  window.localStorage.setItem(API_BASE_STORAGE_KEY, parsed.origin);
+  return parsed.origin;
+}
+
+function resolveApiUrl(path: string): string {
+  const saved = getSavedApiBaseUrl();
+  if (saved) return `${saved}${path}`;
+  return path;
+}
+
 async function postJson<T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(url, {
+  const res = await fetch(resolveApiUrl(url), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
@@ -67,8 +98,11 @@ async function postJson<T>(url: string, body: unknown, signal?: AbortSignal): Pr
 }
 
 export const apiClient = {
-  checkHealth: async () => {
-    const res = await fetch('/api/health');
+  checkHealth: async (overrideBase?: string) => {
+    const base = overrideBase ? overrideBase.trim().replace(/\/+$/, '') : getSavedApiBaseUrl();
+    const target = base ? `${base}/api/health` : '/api/health';
+    const res = await fetch(target);
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
     return res.json() as Promise<{ ok: boolean; geminiReady: boolean }>;
   },
 

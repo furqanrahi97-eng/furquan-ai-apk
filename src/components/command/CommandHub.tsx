@@ -17,6 +17,7 @@ import {
 import { useOSStore } from '../../store/useOSStore';
 import { apiClient } from '../../services/apiClient';
 import { bridgeClient } from '../../services/bridgeClient';
+import { playConfirmChime, playWakeChime } from '../../services/soundFx';
 import { VoiceOrbCanvas } from './VoiceOrbCanvas';
 import type { ActionProposal } from '../../types/os';
 
@@ -79,6 +80,8 @@ export const CommandHub: React.FC = () => {
     setActiveTab,
     setDevPromptDraft,
     addMemory,
+    queuedCommand,
+    clearQueuedCommand,
   } = useOSStore();
 
   const [input, setInput] = useState('');
@@ -104,6 +107,14 @@ export const CommandHub: React.FC = () => {
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, isSending]);
+
+  useEffect(() => {
+    if (queuedCommand && !isSending) {
+      const cmd = queuedCommand;
+      clearQueuedCommand();
+      void handleSend(cmd);
+    }
+  }, [queuedCommand, isSending, clearQueuedCommand]);
 
   useEffect(() => {
     return () => {
@@ -221,6 +232,7 @@ export const CommandHub: React.FC = () => {
       }
 
       updateActionStatus(messageId, action.id, 'executed', resultMsg);
+      playConfirmChime();
       addLog('success', 'EXECUTOR', `${action.label} — ${resultMsg}`);
       setSubAgent('executor', 'done', action.label);
     } catch (err) {
@@ -441,6 +453,7 @@ export const CommandHub: React.FC = () => {
 
     recognitionRef.current = recognition;
     recognition.start();
+    playWakeChime();
     void startAudioMeter();
     setIsListening(true);
     setOrbState('listening');
