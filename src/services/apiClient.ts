@@ -1,0 +1,121 @@
+import type { ActionProposal, ChatSource, DevFile, SubAgentRole } from '../types/os';
+
+export interface TokenUsage {
+  promptTokens: number;
+  completionTokens: number;
+  totalTokens: number;
+}
+
+export interface CommandResponse {
+  reply: string;
+  spokenSummary: string;
+  routedIntent: string;
+  actions: Array<Omit<ActionProposal, 'status'>>;
+  modelUsed: string;
+  routeReason: string;
+  latencyMs: number;
+  usage: TokenUsage;
+}
+
+export interface ResearchResponse {
+  summary: string;
+  sources: ChatSource[];
+  modelUsed: string;
+  latencyMs: number;
+  usage: TokenUsage;
+}
+
+export interface VisionResponse {
+  analysis: string;
+  modelUsed: string;
+  latencyMs: number;
+  usage: TokenUsage;
+}
+
+export interface DevGenerateResponse {
+  projectName: string;
+  framework: string;
+  summary: string;
+  files: DevFile[];
+  modelUsed: string;
+  latencyMs: number;
+  usage: TokenUsage;
+}
+
+export interface SwarmStepResponse {
+  role: SubAgentRole;
+  output: string;
+  sources: ChatSource[];
+  modelUsed: string;
+  latencyMs: number;
+  usage: TokenUsage;
+}
+
+async function postJson<T>(url: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  const res = await fetch(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+    signal,
+  });
+
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.error || `Request failed (${res.status})`);
+  }
+  return data as T;
+}
+
+export const apiClient = {
+  checkHealth: async () => {
+    const res = await fetch('/api/health');
+    return res.json() as Promise<{ ok: boolean; geminiReady: boolean }>;
+  },
+
+  sendCommand: (
+    payload: {
+      prompt: string;
+      history: Array<{ role: string; text: string }>;
+      persona: string;
+      safetyMode: string;
+      modelPreference: string;
+      memoryContext: string;
+      deviceContext: string;
+      attachment?: { mimeType: string; data: string };
+    },
+    signal?: AbortSignal
+  ) => postJson<CommandResponse>('/api/ai/command', payload, signal),
+
+  runResearch: (payload: { query: string; extractTable?: boolean }, signal?: AbortSignal) =>
+    postJson<ResearchResponse>('/api/ai/research', payload, signal),
+
+  analyzeVision: (
+    payload: { imageBase64: string; mimeType: string; prompt?: string },
+    signal?: AbortSignal
+  ) => postJson<VisionResponse>('/api/ai/vision', payload, signal),
+
+  generateDevProject: (
+    payload: {
+      prompt: string;
+      targetType: 'web' | 'mobile';
+      existingFiles?: DevFile[];
+      consoleErrors?: string[];
+    },
+    signal?: AbortSignal
+  ) => postJson<DevGenerateResponse>('/api/ai/dev-generate', payload, signal),
+
+  runSwarmStep: (
+    payload: { agentRole: SubAgentRole; goal: string; priorOutputs: string },
+    signal?: AbortSignal
+  ) => postJson<SwarmStepResponse>('/api/ai/swarm', payload, signal),
+
+  draftReply: (
+    payload: { sender: string; message: string; language: string; tone?: string },
+    signal?: AbortSignal
+  ) =>
+    postJson<{ draft: string; modelUsed: string; latencyMs: number; usage: TokenUsage }>(
+      '/api/ai/draft-reply',
+      payload,
+      signal
+    ),
+};

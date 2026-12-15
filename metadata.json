@@ -1,0 +1,6 @@
+{
+  "name": "AetherOS — Autonomous AI OS & Device Agent",
+  "description": "Local-first autonomous personal AI operating system PWA with 3D voice orb, multi-agent swarm, Dev Studio live app builder, encrypted local memory vault, and laptop/Android companion bridge.",
+  "requestFramePermissions": ["microphone", "camera"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
