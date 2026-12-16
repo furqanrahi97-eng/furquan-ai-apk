@@ -78,7 +78,7 @@ export const UpdateManager: React.FC = () => {
       <div className="rounded-lg bg-white/[0.03] border border-white/[0.06] p-3 space-y-1.5">
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-[#F8FAFC]">{loading ? 'Checking GitHub Releases…' : hasRelease ? (isSameVersion ? 'Latest published build' : 'Latest version available') : 'Release status'}</span>
-          {hasRelease && <span className="text-[10px] font-mono text-[#00FF88]">{release.tag_name}</span>}
+          {release && <span className="text-[10px] font-mono text-[#00FF88]">{release.tag_name}</span>}
         </div>
         {release && (
           <>
@@ -94,7 +94,7 @@ export const UpdateManager: React.FC = () => {
         {error && <p className="text-[11px] text-[#FFB800]">{error}</p>}
       </div>
 
-      {apk && (
+      {apk && /^https:\/\//i.test(apk.browser_download_url) && (
         <>
           <a
             href={apk.browser_download_url}
