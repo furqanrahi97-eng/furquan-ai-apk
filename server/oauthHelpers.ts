@@ -32,7 +32,11 @@ export function getAppUrl(): string {
 }
 
 export function getExpectedOrigin(): string {
-  return new URL(getAppUrl()).origin;
+  try {
+    return new URL(getAppUrl()).origin;
+  } catch {
+    return 'http://localhost:3000';
+  }
 }
 
 export function isAllowedRequestOrigin(originHeader: string | undefined, hostHeader?: string): boolean {

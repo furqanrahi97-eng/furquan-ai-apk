@@ -1447,7 +1447,10 @@ registerGitHubRoutes(app);
 registerImageRoutes(app);
 
 async function startServer() {
-  const PORT = Number(process.env.PORT) || 3000;
+  const PORT =
+    process.env.NODE_ENV === 'production'
+      ? Number(process.env.PORT) || 3000
+      : 3000;
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');
@@ -1497,9 +1500,13 @@ export function createHotContext() {
 }
 export function injectQuery(url, queryToInject) {
   if (!url || (url[0] !== '.' && url[0] !== '/')) return url;
-  const pathname = url.replace(/[?#].*$/, '');
-  const { search, hash } = new URL(url, 'http://vite.dev');
-  return pathname + '?' + queryToInject + (search ? '&' + search.slice(1) : '') + (hash || '');
+  try {
+    const pathname = url.replace(/[?#].*$/, '');
+    const { search, hash } = new URL(url, 'http://vite.dev');
+    return pathname + '?' + queryToInject + (search ? '&' + search.slice(1) : '') + (hash || '');
+  } catch {
+    return url;
+  }
 }
 export class ErrorOverlay extends HTMLElement {}
 `);
