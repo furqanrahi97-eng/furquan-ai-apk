@@ -51,8 +51,8 @@ export const SettingsModal: React.FC = () => {
     toggleTts,
     ttsVoiceName,
     setTtsVoiceName,
-    ultraOled,
-    toggleUltraOled,
+    themeMode,
+    setThemeMode,
     bridgeUrl,
     setBridgeUrl,
     auditLogs,
@@ -528,21 +528,48 @@ export const SettingsModal: React.FC = () => {
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/[0.08]">
-                <button
-                  type="button"
-                  onClick={toggleTts}
-                  className="text-xs text-[#CBD5E1] hover:text-[#00F0FF] cursor-pointer"
-                >
-                  Spoken TTS Replies: <strong className="font-mono">{ttsEnabled ? 'ON' : 'OFF'}</strong>
-                </button>
-                <button
-                  type="button"
-                  onClick={toggleUltraOled}
-                  className="text-xs text-[#CBD5E1] hover:text-[#00F0FF] cursor-pointer"
-                >
-                  Ultra-OLED Black: <strong className="font-mono">{ultraOled ? 'ON' : 'OFF'}</strong>
-                </button>
+              <div className="p-3.5 rounded-xl bg-[#05050A]/70 border border-white/[0.08] space-y-2.5">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-semibold text-[#F8FAFC]">Appearance Theme</div>
+                    <p className="text-[11px] text-[#94A3B8]">
+                      Switch cleanly between Premium Black, Ultra-OLED, and crisp Light Mode.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-1 p-1 rounded-lg bg-[#0D1117] border border-white/[0.08]">
+                    {(['dark', 'oled', 'light'] as const).map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        onClick={() => setThemeMode(mode)}
+                        className={`px-2.5 py-1 rounded text-[11px] font-medium uppercase cursor-pointer ${
+                          themeMode === mode
+                            ? 'bg-[#00F0FF] text-[#05050A] font-semibold'
+                            : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+                        }`}
+                      >
+                        {mode}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 pt-2 border-t border-white/[0.08]">
+                  <button
+                    type="button"
+                    onClick={toggleTts}
+                    className="text-xs text-[#CBD5E1] hover:text-[#00F0FF] cursor-pointer"
+                  >
+                    Spoken TTS Replies: <strong className="font-mono">{ttsEnabled ? 'ON' : 'OFF'}</strong>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('about')}
+                    className="text-xs text-[#00F0FF] hover:underline cursor-pointer"
+                  >
+                    Check Android APK Updates →
+                  </button>
+                </div>
               </div>
             </>
           )}

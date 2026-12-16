@@ -106,19 +106,28 @@ async function getOrCreateAesKey(): Promise<CryptoKey> {
   ]);
 }
 
-export async function encryptLocalSecret(providerId: string, plaintext: string): Promise<void> {
+function buildMaskedHint(secret: string): string {
+  const s = secret.trim();
+  if (s.length <= 6) return '••••••';
+  return `${s.slice(0, 4)}••••${s.slice(-4)}`;
+}
+
+export async function encryptLocalSecret(providerId: string, plaintext: string): Promise<string> {
   const key = await getOrCreateAesKey();
   const iv = crypto.getRandomValues(new Uint8Array(12));
   const encoded = new TextEncoder().encode(plaintext);
   const cipherBuffer = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, encoded);
   const cipherB64 = btoa(String.fromCharCode(...new Uint8Array(cipherBuffer)));
   const ivB64 = btoa(String.fromCharCode(...iv));
+  const maskedHint = buildMaskedHint(plaintext);
   await putInStore(STORES.secrets, {
     id: providerId,
     iv: ivB64,
     ciphertext: cipherB64,
+    maskedHint,
     updatedAt: Date.now(),
   });
+  return maskedHint;
 }
 
 export async function decryptLocalSecret(providerId: string): Promise<string | null> {
@@ -147,6 +156,11 @@ export async function removeLocalSecret(providerId: string): Promise<void> {
 export async function listStoredSecretIds(): Promise<string[]> {
   const rows = await getAllFromStore<{ id: string }>(STORES.secrets);
   return rows.map((r) => r.id);
+}
+
+export async function listStoredSecretsMeta(): Promise<Array<{ id: string; maskedHint?: string }>> {
+  const rows = await getAllFromStore<{ id: string; maskedHint?: string }>(STORES.secrets);
+  return rows.map((r) => ({ id: r.id, maskedHint: r.maskedHint }));
 }
 
 // --- Typed Domain Persistence Helpers ---

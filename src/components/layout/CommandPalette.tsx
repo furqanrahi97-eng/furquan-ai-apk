@@ -4,6 +4,8 @@ import {
   Code2,
   Database,
   Film,
+  FolderOpen,
+  Home,
   KeyRound,
   Moon,
   OctagonX,
@@ -42,7 +44,8 @@ export const CommandPalette: React.FC = () => {
     contacts,
     deviceControls,
     updateDeviceControl,
-    toggleUltraOled,
+    themeMode,
+    setThemeMode,
     toggleSafetyMode,
     replaySplash,
     setSettingsOpen,
@@ -80,13 +83,15 @@ export const CommandPalette: React.FC = () => {
     const close = () => setCommandPaletteOpen(false);
     const items: PaletteAction[] = [
       // Workspaces
-      { id: 'nav-command', group: 'Navigate', label: 'Open Command Hub', hint: 'Voice Orb & Multi-Chat AI', icon: Radio, run: () => { setActiveTab('command'); close(); } },
-      { id: 'nav-swarm', group: 'Navigate', label: 'Open 10-Agent Swarm', hint: 'Multi-Agent Pipeline & Research', icon: Bot, run: () => { setActiveTab('swarm'); close(); } },
+      { id: 'nav-home', group: 'Navigate', label: 'Open Assistant Home', hint: '3D Female Assistant, Voice & Quick Tasks', icon: Home, run: () => { setActiveTab('home'); close(); } },
+      { id: 'nav-command', group: 'Navigate', label: 'Open AI Chat', hint: 'Voice Orb & Multi-Chat AI', icon: Radio, run: () => { setActiveTab('command'); close(); } },
+      { id: 'nav-swarm', group: 'Navigate', label: 'Open Autonomous Agent', hint: 'Multi-Agent Pipeline & Research', icon: Bot, run: () => { setActiveTab('swarm'); close(); } },
+      { id: 'nav-content', group: 'Navigate', label: 'Open AI Video Studio', hint: 'Gallery Clips, Timeline, Music & Video Export', icon: Film, run: () => { setActiveTab('content'); close(); } },
+      { id: 'nav-files', group: 'Navigate', label: 'Open Secure File Manager', hint: 'Photos, Videos, PDFs, Docs & Exports', icon: FolderOpen, run: () => { setActiveTab('files'); close(); } },
+      { id: 'nav-device', group: 'Navigate', label: 'Open Phone Control', hint: 'Permissions, Apps, Accessibility & Bridge', icon: Smartphone, run: () => { setActiveTab('device'); close(); } },
       { id: 'nav-studio', group: 'Navigate', label: 'Open Web & Android App Studio', hint: 'Live Web Preview + Native Kotlin Compose', icon: Code2, run: () => { setActiveTab('studio'); close(); } },
-      { id: 'nav-content', group: 'Navigate', label: 'Open AI Content Studio', hint: 'Shorts/Reels Scripts, Voiceover & Calendar', icon: Film, run: () => { setActiveTab('content'); close(); } },
-      { id: 'nav-device', group: 'Navigate', label: 'Open Device & Android Control', hint: 'Permissions, Calls, Vision & Bridge', icon: Smartphone, run: () => { setActiveTab('device'); close(); } },
       { id: 'nav-memory', group: 'Navigate', label: 'Open Memory Vault', hint: 'IndexedDB + Firebase Cloud Memory', icon: Database, run: () => { setActiveTab('memory'); close(); } },
-      { id: 'nav-api', group: 'Navigate', label: 'Open AI Brain & Providers', hint: 'Smart Router, Pricing Tiers & Token Usage', icon: KeyRound, run: () => { setActiveTab('api'); close(); } },
+      { id: 'nav-api', group: 'Navigate', label: 'Open AI Models & Keys', hint: 'Smart Router, Pricing Tiers & Token Usage', icon: KeyRound, run: () => { setActiveTab('api'); close(); } },
 
       // Quick Controls
       {
@@ -114,13 +119,14 @@ export const CommandPalette: React.FC = () => {
         },
       },
       {
-        id: 'act-oled',
+        id: 'act-theme',
         group: 'System',
-        label: 'Toggle Ultra-OLED Black Theme',
-        hint: 'Switch Obsidian / Pure Black',
+        label: 'Cycle Theme (Dark / Ultra-OLED / Light)',
+        hint: `Current: ${themeMode.toUpperCase()}`,
         icon: Moon,
         run: () => {
-          toggleUltraOled();
+          const next = themeMode === 'dark' ? 'oled' : themeMode === 'oled' ? 'light' : 'dark';
+          setThemeMode(next);
           close();
         },
       },
@@ -211,7 +217,8 @@ export const CommandPalette: React.FC = () => {
     contacts,
     deviceControls,
     updateDeviceControl,
-    toggleUltraOled,
+    themeMode,
+    setThemeMode,
     toggleSafetyMode,
     replaySplash,
     setSettingsOpen,

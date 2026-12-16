@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useOSStore } from '../store/useOSStore';
 import { playWakeChime } from '../services/soundFx';
+import { routeAssistantIntent } from '../services/intentRouter';
 
 interface RecognitionResultEvent {
   resultIndex: number;
@@ -39,7 +40,11 @@ export function useWakeWordListener() {
   const voiceLanguage = useOSStore((s) => s.voiceLanguage);
   const setActiveTab = useOSStore((s) => s.setActiveTab);
   const setOrbState = useOSStore((s) => s.setOrbState);
+  const setAssistantMood = useOSStore((s) => s.setAssistantMood);
   const queueCommand = useOSStore((s) => s.queueCommand);
+  const startNewMission = useOSStore((s) => s.startNewMission);
+  const sendFilesToVideoStudio = useOSStore((s) => s.sendFilesToVideoStudio);
+  const setDevPromptDraft = useOSStore((s) => s.setDevPromptDraft);
   const addLog = useOSStore((s) => s.addLog);
   const toggleWakeWord = useOSStore((s) => s.toggleWakeWord);
 
@@ -91,14 +96,36 @@ export function useWakeWordListener() {
           playWakeChime();
           const idx = lower.indexOf(matched) + matched.length;
           const afterWake = transcript.slice(idx).replace(/^[,:\s]+/, '').trim();
-          setActiveTab('command');
           setOrbState('listening');
+          setAssistantMood('listening');
           addLog('success', 'WAKE', `Wake-word "${matched}" detected.`);
 
           if (afterWake.length >= 2) {
-            queueCommand(afterWake);
+            void routeAssistantIntent(afterWake, {
+              workspaceFiles: useOSStore.getState().workspaceFiles,
+              setActiveTab,
+              startNewMission,
+              sendFilesToVideoStudio,
+              setDevPromptDraft,
+              queueCommand,
+              addLog,
+            }).then((intent) => {
+              if (intent.handled) {
+                setAssistantMood('completed');
+                window.setTimeout(() => {
+                  setOrbState('idle');
+                  setAssistantMood('idle');
+                }, 1600);
+              } else {
+                setActiveTab('command');
+                queueCommand(afterWake);
+              }
+            });
           } else {
-            window.setTimeout(() => setOrbState('idle'), 1800);
+            window.setTimeout(() => {
+              setOrbState('idle');
+              setAssistantMood('idle');
+            }, 1800);
           }
         }
       }
@@ -128,7 +155,7 @@ export function useWakeWordListener() {
     recRef.current = recognition;
     try {
       recognition.start();
-      addLog('info', 'WAKE', 'Background Wake-Word active — say "Hey Furquan" or "Jarvis" followed by a command.');
+      addLog('info', 'WAKE', 'Foreground Wake-Word active — say "Hey Furquan" followed by a command.');
     } catch {
       // Ignore if already started
     }
@@ -143,5 +170,17 @@ export function useWakeWordListener() {
       }
       recRef.current = null;
     };
-  }, [wakeWordEnabled, voiceLanguage, setActiveTab, setOrbState, queueCommand, addLog, toggleWakeWord]);
+  }, [
+    wakeWordEnabled,
+    voiceLanguage,
+    setActiveTab,
+    setOrbState,
+    setAssistantMood,
+    queueCommand,
+    startNewMission,
+    sendFilesToVideoStudio,
+    setDevPromptDraft,
+    addLog,
+    toggleWakeWord,
+  ]);
 }

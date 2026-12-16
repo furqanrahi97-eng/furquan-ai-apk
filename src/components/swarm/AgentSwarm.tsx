@@ -1,12 +1,20 @@
 import React, { useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Bot,
   CalendarClock,
   Check,
   CheckCircle2,
+  Download,
   ExternalLink,
+  FileUp,
   Globe,
   History,
+  ListChecks,
+  Mic,
+  MicOff,
+  Pause,
   Play,
   Plus,
   RotateCcw,
@@ -24,6 +32,34 @@ import type { ChatSource, SubAgentRole, SwarmExecutionRecord, SwarmStepOutput } 
 
 type SwarmSubTab = 'swarm' | 'research' | 'automation';
 
+interface SpeechRecognitionEventLike {
+  results: {
+    [index: number]: {
+      [index: number]: { transcript: string };
+      isFinal: boolean;
+    };
+    length: number;
+  };
+}
+
+interface SpeechRecognitionLike {
+  lang: string;
+  continuous: boolean;
+  interimResults: boolean;
+  onresult: ((e: SpeechRecognitionEventLike) => void) | null;
+  onerror: ((e: { error: string }) => void) | null;
+  onend: (() => void) | null;
+  start: () => void;
+  stop: () => void;
+}
+
+interface EditablePlanStep {
+  role: SubAgentRole;
+  title: string;
+  customInstruction: string;
+  included: boolean;
+}
+
 const ALL_AGENTS: Array<{ role: SubAgentRole; title: string; subtitle: string }> = [
   { role: 'orchestrator', title: '01. Main Orchestrator', subtitle: 'Clarifies goals & coordinates downstream agents' },
   { role: 'task_planner', title: '02. Task Planning Agent', subtitle: 'Dependency-ordered execution checklist & milestones' },
@@ -35,6 +71,74 @@ const ALL_AGENTS: Array<{ role: SubAgentRole; title: string; subtitle: string }>
   { role: 'file_assistant', title: '08. File Assistant', subtitle: 'Path-safe file structure & backup workflows' },
   { role: 'content_creator', title: '09. Content Creation Agent', subtitle: 'Shorts/Reels hooks, scripts & social captions' },
   { role: 'qa_agent', title: '10. Quality Assurance Agent', subtitle: 'Security review & final user approval report' },
+];
+
+const WORKFLOW_TEMPLATES: Array<{
+  id: string;
+  label: string;
+  goal: string;
+  roles: SubAgentRole[];
+}> = [
+  {
+    id: 'research_web',
+    label: '1. Research Websites',
+    goal: 'Research official documentation and recent benchmarks on the requested topic, cite verified sources, and produce a structured comparison.',
+    roles: ['orchestrator', 'research', 'browser_research', 'qa_agent'],
+  },
+  {
+    id: 'summarize_info',
+    label: '2. Summarize Info',
+    goal: 'Distill complex source material into an executive summary, key bullet points, risks, and actionable next steps.',
+    roles: ['orchestrator', 'research', 'task_planner', 'qa_agent'],
+  },
+  {
+    id: 'gen_docs',
+    label: '3. Generate Documents',
+    goal: 'Write a complete, well-structured technical specification or SOP document with clear sections, tables, and review checklist.',
+    roles: ['orchestrator', 'task_planner', 'file_assistant', 'qa_agent'],
+  },
+  {
+    id: 'create_web',
+    label: '4. Create Websites',
+    goal: 'Architect and implement a responsive, accessible website frontend with clean typography, mobile layout, and production components.',
+    roles: ['orchestrator', 'task_planner', 'web_builder', 'coding', 'qa_agent'],
+  },
+  {
+    id: 'gen_code',
+    label: '5. Generate Code',
+    goal: 'Design and write modular, strongly-typed production code with input validation, error handling, and unit test cases.',
+    roles: ['orchestrator', 'task_planner', 'coding', 'qa_agent'],
+  },
+  {
+    id: 'app_files',
+    label: '6. Create App Project Files',
+    goal: 'Produce a complete Android 16 Kotlin + Jetpack Compose / React Capacitor file manifest, manifests, and build instructions.',
+    roles: ['orchestrator', 'task_planner', 'android_dev', 'file_assistant', 'qa_agent'],
+  },
+  {
+    id: 'analyze_files',
+    label: '7. Analyze Uploaded Files',
+    goal: 'Inspect the uploaded file contents thoroughly, identify bugs, security risks, missing edge cases, and recommend concrete improvements.',
+    roles: ['orchestrator', 'file_assistant', 'coding', 'qa_agent'],
+  },
+  {
+    id: 'summarize_youtube',
+    label: '8. Summarize YouTube / Media',
+    goal: 'Break down the attached video link, transcript, or topic into chapters, core takeaways, quotes, and follow-up action items.',
+    roles: ['orchestrator', 'browser_research', 'content_creator', 'qa_agent'],
+  },
+  {
+    id: 'organize_tasks',
+    label: '9. Organize Tasks & Plans',
+    goal: 'Convert an ambiguous goal into a dependency-ordered milestone roadmap with priority levels, time estimates, and risks.',
+    roles: ['orchestrator', 'task_planner', 'qa_agent'],
+  },
+  {
+    id: 'gen_reports',
+    label: '10. Generate Reports',
+    goal: 'Compile an executive multi-section report with comparison tables, cited evidence, security audit summary, and final sign-off.',
+    roles: ['orchestrator', 'research', 'browser_research', 'content_creator', 'qa_agent'],
+  },
 ];
 
 const PRESETS: Array<{ id: string; label: string; roles: SubAgentRole[] }> = [
@@ -89,21 +193,33 @@ export const AgentSwarm: React.FC = () => {
     recordUsage,
     setActiveTab,
     addMessage,
+    voiceLanguage,
+    workspaceFiles,
   } = useOSStore();
 
   const [subTab, setSubTab] = useState<SwarmSubTab>('swarm');
 
-  // 10-Agent Swarm state
+  // Autonomous Agent Workspace & 10-Agent Swarm state
   const [swarmGoal, setSwarmGoal] = useState(
     'Design an Android 16 productivity companion workflow with offline sync, clean UI specs, and a Shorts launch script.'
   );
+  const [selectedTemplate, setSelectedTemplate] = useState<string>('');
   const [selectedPreset, setSelectedPreset] = useState('core');
   const [selectedRoles, setSelectedRoles] = useState<SubAgentRole[]>(PRESETS[0].roles);
   const [swarmRunning, setSwarmRunning] = useState(false);
+  const [swarmPaused, setSwarmPaused] = useState(false);
   const [swarmSteps, setSwarmSteps] = useState<SwarmStepOutput[]>([]);
   const [activeRecordId, setActiveRecordId] = useState<string | null>(null);
   const [showHistory, setShowHistory] = useState(false);
+  const [uploadedFileNote, setUploadedFileNote] = useState<{ name: string; content: string } | null>(null);
+  const [planReviewOpen, setPlanReviewOpen] = useState(false);
+  const [planDraftSteps, setPlanDraftSteps] = useState<EditablePlanStep[]>([]);
+  const [voiceListening, setVoiceListening] = useState(false);
+
   const abortRef = useRef<AbortController | null>(null);
+  const pausedRef = useRef(false);
+  const fileUploadRef = useRef<HTMLInputElement>(null);
+  const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
 
   // Live Web Researcher state
   const [researchQuery, setResearchQuery] = useState('');
@@ -141,28 +257,133 @@ export const AgentSwarm: React.FC = () => {
     const found = PRESETS.find((p) => p.id === presetId);
     if (!found) return;
     setSelectedPreset(found.id);
+    setSelectedTemplate('');
     setSelectedRoles(found.roles);
   };
 
+  const applyTemplate = (templateId: string) => {
+    if (swarmRunning) return;
+    const tpl = WORKFLOW_TEMPLATES.find((t) => t.id === templateId);
+    if (!tpl) return;
+    setSelectedTemplate(tpl.id);
+    setSelectedPreset('template');
+    setSelectedRoles(tpl.roles);
+    setSwarmGoal(tpl.goal);
+    addLog('info', 'WORKSPACE', `Loaded workflow template "${tpl.label}" (${tpl.roles.length} steps).`);
+  };
+
+  const openPlanReviewer = () => {
+    if (swarmRunning || !swarmGoal.trim()) return;
+    const draft: EditablePlanStep[] = selectedRoles.map((role) => {
+      const meta = ALL_AGENTS.find((a) => a.role === role)!;
+      return {
+        role,
+        title: meta.title,
+        customInstruction: meta.subtitle,
+        included: true,
+      };
+    });
+    setPlanDraftSteps(draft);
+    setPlanReviewOpen(true);
+  };
+
+  const movePlanStep = (idx: number, dir: -1 | 1) => {
+    const target = idx + dir;
+    if (target < 0 || target >= planDraftSteps.length) return;
+    const next = [...planDraftSteps];
+    const [item] = next.splice(idx, 1);
+    next.splice(target, 0, item);
+    setPlanDraftSteps(next);
+  };
+
+  const toggleVoiceGoal = () => {
+    if (voiceListening) {
+      recognitionRef.current?.stop();
+      setVoiceListening(false);
+      return;
+    }
+    const Ctor =
+      (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike }).SpeechRecognition ||
+      (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionLike }).webkitSpeechRecognition;
+
+    if (!Ctor) {
+      addLog('warn', 'VOICE', 'Web Speech Recognition is unavailable in this browser.');
+      return;
+    }
+
+    const rec = new Ctor();
+    rec.lang = voiceLanguage;
+    rec.continuous = false;
+    rec.interimResults = false;
+    rec.onresult = (e) => {
+      const spoken = e.results?.[0]?.[0]?.transcript?.trim();
+      if (spoken) {
+        setSwarmGoal(spoken);
+        addLog('success', 'VOICE', `Captured voice task objective: "${spoken.slice(0, 70)}"`);
+      }
+    };
+    rec.onerror = () => setVoiceListening(false);
+    rec.onend = () => setVoiceListening(false);
+    recognitionRef.current = rec;
+    setVoiceListening(true);
+    rec.start();
+  };
+
+  const handleWorkspaceFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 2 * 1024 * 1024) {
+      addLog('error', 'UPLOAD', 'Uploaded workspace file exceeds 2MB limit.');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => {
+      const raw = String(reader.result ?? '');
+      setUploadedFileNote({
+        name: file.name,
+        content: raw.slice(0, 12000),
+      });
+      setSelectedTemplate('analyze_files');
+      addLog('success', 'FILE', `Attached "${file.name}" (${Math.round(file.size / 1024)} KB) to Agent Workspace context.`);
+    };
+    reader.readAsText(file);
+    e.target.value = '';
+  };
+
   const cancelSwarm = () => {
+    pausedRef.current = false;
+    setSwarmPaused(false);
     abortRef.current?.abort();
     abortRef.current = null;
     setSwarmRunning(false);
-    addLog('warn', 'SWARM', 'Multi-agent execution cancelled by user.');
+    addLog('warn', 'SWARM', 'Multi-agent execution stopped by user.');
+  };
+
+  const togglePauseSwarm = () => {
+    const next = !pausedRef.current;
+    pausedRef.current = next;
+    setSwarmPaused(next);
+    addLog('warn', 'SWARM', next ? 'Agent pipeline paused after current step.' : 'Agent pipeline resumed.');
   };
 
   const runPipeline = async (
-    pipelineRoles: SubAgentRole[],
+    pipelinePlan: Array<{ role: SubAgentRole; customInstruction?: string }>,
     existingSteps: SwarmStepOutput[],
     startFromIndex = 0,
     recordIdOverride?: string
   ) => {
     setSwarmRunning(true);
+    pausedRef.current = false;
+    setSwarmPaused(false);
     const ctrl = createAbortController();
     abortRef.current = ctrl;
 
     const recordId = recordIdOverride ?? `swm_${Date.now()}`;
     setActiveRecordId(recordId);
+
+    const effectiveGoal = uploadedFileNote
+      ? `${swarmGoal.trim()}\n\n[Attached File: ${uploadedFileNote.name}]\n${uploadedFileNote.content.slice(0, 8000)}`
+      : swarmGoal.trim();
 
     let workingSteps = [...existingSteps];
     let accumulatedContext = workingSteps
@@ -171,8 +392,14 @@ export const AgentSwarm: React.FC = () => {
       .map((s) => `--- ${s.title} ---\n${s.output}`)
       .join('\n\n');
 
-    for (let i = startFromIndex; i < pipelineRoles.length; i++) {
-      const role = pipelineRoles[i];
+    for (let i = startFromIndex; i < pipelinePlan.length; i++) {
+      // Wait cleanly while paused
+      while (pausedRef.current && !ctrl.signal.aborted) {
+        await new Promise((r) => window.setTimeout(r, 250));
+      }
+      if (ctrl.signal.aborted) break;
+
+      const { role, customInstruction } = pipelinePlan[i];
       const meta = ALL_AGENTS.find((a) => a.role === role)!;
 
       workingSteps = workingSteps.map((s) =>
@@ -182,11 +409,15 @@ export const AgentSwarm: React.FC = () => {
       setSubAgent(role, 'working', `Swarm: ${swarmGoal.slice(0, 42)}`);
       addLog('agent', role.toUpperCase(), `Running ${meta.title}...`);
 
+      const goalWithStepInstruction = customInstruction
+        ? `${effectiveGoal}\n\n[Step Instruction for ${meta.title}]: ${customInstruction}`
+        : effectiveGoal;
+
       try {
         const res = await apiClient.runSwarmStep(
           {
             agentRole: role,
-            goal: swarmGoal,
+            goal: goalWithStepInstruction,
             priorOutputs: accumulatedContext,
           },
           ctrl.signal
@@ -220,7 +451,7 @@ export const AgentSwarm: React.FC = () => {
       } catch (err) {
         const msg =
           err instanceof DOMException && err.name === 'AbortError'
-            ? 'Cancelled by user'
+            ? 'Stopped by user'
             : err instanceof Error
               ? err.message
               : 'Agent execution failed';
@@ -237,7 +468,7 @@ export const AgentSwarm: React.FC = () => {
     const record: SwarmExecutionRecord = {
       id: recordId,
       goal: swarmGoal,
-      preset: selectedPreset,
+      preset: selectedTemplate || selectedPreset,
       steps: workingSteps,
       approvalStatus: 'pending',
       createdAt: Date.now(),
@@ -245,6 +476,8 @@ export const AgentSwarm: React.FC = () => {
     };
     await addSwarmHistory(record);
     abortRef.current = null;
+    pausedRef.current = false;
+    setSwarmPaused(false);
     setSwarmRunning(false);
   };
 
@@ -252,6 +485,7 @@ export const AgentSwarm: React.FC = () => {
     e.preventDefault();
     if (!swarmGoal.trim() || swarmRunning || selectedRoles.length === 0) return;
 
+    setPlanReviewOpen(false);
     const initial: SwarmStepOutput[] = selectedRoles.map((role) => {
       const meta = ALL_AGENTS.find((a) => a.role === role)!;
       return {
@@ -263,19 +497,63 @@ export const AgentSwarm: React.FC = () => {
     });
     setSwarmSteps(initial);
     addLog('agent', 'SWARM', `Launching ${selectedRoles.length}-agent mission: "${swarmGoal.slice(0, 70)}"`);
-    await runPipeline(selectedRoles, initial, 0);
+    await runPipeline(
+      selectedRoles.map((role) => ({ role })),
+      initial,
+      0
+    );
+  };
+
+  const handleConfirmPlanAndRun = async () => {
+    const activeSteps = planDraftSteps.filter((s) => s.included);
+    if (!swarmGoal.trim() || swarmRunning || activeSteps.length === 0) return;
+
+    setSelectedRoles(activeSteps.map((s) => s.role));
+    setPlanReviewOpen(false);
+
+    const initial: SwarmStepOutput[] = activeSteps.map((s) => ({
+      role: s.role,
+      title: s.title,
+      status: 'pending',
+      output: '',
+    }));
+    setSwarmSteps(initial);
+    addLog('agent', 'SWARM', `Executing user-reviewed ${activeSteps.length}-step mission plan.`);
+    await runPipeline(
+      activeSteps.map((s) => ({ role: s.role, customInstruction: s.customInstruction })),
+      initial,
+      0
+    );
   };
 
   const handleRetryFromRole = async (role: SubAgentRole) => {
     if (swarmRunning) return;
     const idx = swarmSteps.findIndex((s) => s.role === role);
     if (idx < 0) return;
-    const roles = swarmSteps.map((s) => s.role);
+    const roles = swarmSteps.map((s) => ({ role: s.role }));
     const resetSteps: SwarmStepOutput[] = swarmSteps.map((s, i) =>
       i >= idx ? { ...s, status: 'pending', output: '', errorMessage: undefined } : s
     );
     setSwarmSteps(resetSteps);
     await runPipeline(roles, resetSteps, idx, activeRecordId ?? undefined);
+  };
+
+  const exportSwarmReportMarkdown = () => {
+    const md = [
+      `# FURQUAN AI Autonomous Agent Report`,
+      `Goal: ${swarmGoal}`,
+      `Date: ${new Date().toLocaleString()}`,
+      '',
+      ...swarmSteps.map((s) => `## ${s.title} (${s.status})\n\n${s.output || s.errorMessage || 'No output'}\n`),
+    ].join('\n');
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `furquan-swarm-report-${Date.now()}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    addLog('success', 'SWARM', 'Exported multi-agent execution report (.md).');
   };
 
   const completedCount = swarmSteps.filter((s) => s.status === 'done').length;
@@ -369,16 +647,16 @@ export const AgentSwarm: React.FC = () => {
     <div className="h-full flex flex-col min-h-0 overflow-hidden">
       <div className="px-5 py-3.5 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
-          <h1 className="text-base font-semibold text-[#F8FAFC]">10-Agent Swarm &amp; Automation</h1>
+          <h1 className="text-base font-semibold text-[#F8FAFC]">Autonomous Agent Workspace &amp; Swarm</h1>
           <p className="text-xs text-[#94A3B8]">
-            Real Gemini multi-agent orchestration: Request → Planner → Specialist Agents → QA Review → User Approval.
+            10 workflow templates, voice &amp; file input, editable step plans, pause/resume execution, and explicit QA approval.
           </p>
         </div>
 
         <div className="flex items-center gap-1 p-1 rounded-xl bg-[#05050A] border border-white/[0.08]">
           {(
             [
-              { id: 'swarm', label: '10-Agent Swarm' },
+              { id: 'swarm', label: 'Agent Workspace' },
               { id: 'research', label: 'Web Researcher' },
               { id: 'automation', label: 'Routines & Macros' },
             ] as const
@@ -405,28 +683,124 @@ export const AgentSwarm: React.FC = () => {
             <form onSubmit={handleLaunchSwarm} className="cyber-panel rounded-2xl p-4 space-y-3.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <label className="text-xs font-semibold text-[#F8FAFC]">
-                  Mission Objective
+                  Task Objective / Mission Prompt
                 </label>
-                <button
-                  type="button"
-                  onClick={() => setShowHistory((h) => !h)}
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#05050A] border border-white/[0.1] text-xs text-[#CBD5E1] hover:border-[#00F0FF]/40 cursor-pointer"
-                >
-                  <History className="w-3.5 h-3.5 text-[#00F0FF]" />
-                  <span>Execution History ({swarmHistory.length})</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    disabled={swarmRunning}
+                    onClick={toggleVoiceGoal}
+                    className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-xs cursor-pointer ${
+                      voiceListening
+                        ? 'bg-[#00F0FF] border-[#00F0FF] text-[#05050A] font-semibold'
+                        : 'bg-[#05050A] border-white/[0.1] text-[#CBD5E1] hover:border-[#00F0FF]/45'
+                    }`}
+                  >
+                    {voiceListening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5 text-[#00F0FF]" />}
+                    <span>{voiceListening ? 'Listening...' : 'Voice Task'}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    disabled={swarmRunning}
+                    onClick={() => fileUploadRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#05050A] border border-white/[0.1] text-xs text-[#CBD5E1] hover:border-[#00F0FF]/45 cursor-pointer"
+                  >
+                    <FileUp className="w-3.5 h-3.5 text-[#00FF88]" />
+                    <span>Upload File</span>
+                  </button>
+                  {workspaceFiles.some((f) => f.textPreview) && (
+                    <button
+                      type="button"
+                      disabled={swarmRunning}
+                      onClick={() => {
+                        const picked = workspaceFiles.filter((f) => f.selected && f.textPreview);
+                        const docs = picked.length > 0 ? picked : workspaceFiles.filter((f) => f.textPreview).slice(0, 3);
+                        if (!docs.length) return;
+                        setUploadedFileNote({
+                          name: docs.map((d) => d.name).join(', '),
+                          content: docs
+                            .map((d) => `=== ${d.name} ===\n${d.textPreview ?? ''}`)
+                            .join('\n\n')
+                            .slice(0, 12000),
+                        });
+                        setSelectedTemplate('analyze_files');
+                        addLog('success', 'FILE', `Loaded ${docs.length} document(s) from File Manager into Agent context.`);
+                      }}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#05050A] border border-white/[0.1] text-xs text-[#CBD5E1] hover:border-[#00FF88]/45 cursor-pointer"
+                    >
+                      <FileUp className="w-3.5 h-3.5 text-[#00F0FF]" />
+                      <span>Use Workspace Files</span>
+                    </button>
+                  )}
+                  <input
+                    ref={fileUploadRef}
+                    type="file"
+                    accept=".txt,.md,.json,.ts,.tsx,.js,.py,.kt,.xml,.csv,.log,.html,.css"
+                    onChange={handleWorkspaceFileUpload}
+                    className="hidden"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => setShowHistory((h) => !h)}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-[#05050A] border border-white/[0.1] text-xs text-[#CBD5E1] hover:border-[#00F0FF]/40 cursor-pointer"
+                  >
+                    <History className="w-3.5 h-3.5 text-[#00F0FF]" />
+                    <span>History ({swarmHistory.length})</span>
+                  </button>
+                </div>
               </div>
 
+              {uploadedFileNote && (
+                <div className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-[#00FF88]/10 border border-[#00FF88]/30 text-xs text-[#00FF88]">
+                  <span className="truncate font-mono">
+                    Attached file context: {uploadedFileNote.name} ({uploadedFileNote.content.length} chars)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setUploadedFileNote(null)}
+                    className="text-[#CBD5E1] hover:text-[#FF2A5F] cursor-pointer"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
               <textarea
-                rows={2}
+                rows={3}
                 value={swarmGoal}
                 onChange={(e) => setSwarmGoal(e.target.value)}
-                placeholder="Describe any complex research, coding, Android 16, web, or content mission..."
+                placeholder="Describe any autonomous research, file analysis, YouTube breakdown, website/code build, or Android 16 engineering mission..."
                 className="w-full bg-[#05050A] border border-white/[0.1] rounded-xl p-3 text-xs text-[#F8FAFC] focus:outline-none focus:border-[#00F0FF]"
               />
 
+              {/* 10 Autonomous Workflow Templates */}
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-medium text-[#94A3B8]">
+                  10 Workflow Templates (Click to load goal &amp; recommended agents)
+                </div>
+                <div className="flex flex-wrap gap-1.5">
+                  {WORKFLOW_TEMPLATES.map((tpl) => (
+                    <button
+                      key={tpl.id}
+                      type="button"
+                      disabled={swarmRunning}
+                      onClick={() => applyTemplate(tpl.id)}
+                      className={`px-2.5 py-1 rounded-lg text-[11px] border cursor-pointer transition-colors ${
+                        selectedTemplate === tpl.id
+                          ? 'bg-[#00FF88]/15 border-[#00FF88]/45 text-[#00FF88] font-medium'
+                          : 'bg-[#05050A] border-white/[0.08] text-[#94A3B8] hover:text-[#F8FAFC]'
+                      }`}
+                    >
+                      {tpl.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
               {/* Preset Selector */}
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                 {PRESETS.map((p) => (
                   <button
                     key={p.id}
@@ -467,11 +841,14 @@ export const AgentSwarm: React.FC = () => {
                 })}
               </div>
 
-              {/* Launch / Cancel + Real Progress Bar */}
+              {/* Launch / Plan Review / Pause / Stop + Real Progress Bar */}
               <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
                 <div className="flex-1 min-w-[200px] space-y-1">
                   <div className="flex items-center justify-between text-[11px] font-mono text-[#94A3B8] tabular-nums">
-                    <span>Selected pipeline: {selectedRoles.length} agent(s)</span>
+                    <span>
+                      Pipeline: {selectedRoles.length} agent(s)
+                      {swarmPaused && ' · PAUSED'}
+                    </span>
                     {swarmSteps.length > 0 && (
                       <span className="text-[#00F0FF]">
                         {completedCount}/{swarmSteps.length} complete ({progressPct}%)
@@ -486,28 +863,154 @@ export const AgentSwarm: React.FC = () => {
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {swarmRunning && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={togglePauseSwarm}
+                        className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#FFB800]/15 border border-[#FFB800]/45 text-[#FFB800] text-xs font-semibold cursor-pointer"
+                      >
+                        {swarmPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+                        <span>{swarmPaused ? 'Resume' : 'Pause'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={cancelSwarm}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FF2A5F]/15 hover:bg-[#FF2A5F]/25 border border-[#FF2A5F]/50 text-[#FDA4AF] text-xs font-semibold cursor-pointer"
+                      >
+                        <Square className="w-3.5 h-3.5 fill-current" />
+                        <span>Stop</span>
+                      </button>
+                    </>
+                  )}
+
+                  {!swarmRunning && (
                     <button
                       type="button"
-                      onClick={cancelSwarm}
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FF2A5F]/15 hover:bg-[#FF2A5F]/25 border border-[#FF2A5F]/50 text-[#FDA4AF] text-xs font-semibold cursor-pointer"
+                      disabled={!swarmGoal.trim()}
+                      onClick={openPlanReviewer}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.09] disabled:opacity-40 border border-white/[0.12] text-xs font-medium text-[#F8FAFC] cursor-pointer whitespace-nowrap"
                     >
-                      <Square className="w-3.5 h-3.5 fill-current" />
-                      <span>Cancel</span>
+                      <ListChecks className="w-4 h-4 text-[#00F0FF]" />
+                      <span>Preview &amp; Edit Plan</span>
                     </button>
                   )}
+
                   <button
                     type="submit"
                     disabled={swarmRunning || !swarmGoal.trim()}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#00F0FF] hover:bg-[#38F5FF] disabled:opacity-45 text-[#05050A] text-xs font-semibold cursor-pointer whitespace-nowrap"
                   >
-                    <Bot className={`w-4 h-4 ${swarmRunning ? 'animate-spin' : ''}`} />
-                    <span>{swarmRunning ? 'Executing Agents...' : 'Launch Swarm'}</span>
+                    <Bot className={`w-4 h-4 ${swarmRunning && !swarmPaused ? 'animate-spin' : ''}`} />
+                    <span>{swarmRunning ? (swarmPaused ? 'Paused' : 'Executing...') : 'Launch Now'}</span>
                   </button>
                 </div>
               </div>
             </form>
+
+            {/* Pre-Execution Task Plan Preview & Edit Drawer */}
+            {planReviewOpen && !swarmRunning && (
+              <section className="cyber-panel rounded-2xl p-4 space-y-3 border border-[#00F0FF]/45">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-xs font-semibold text-[#F8FAFC] flex items-center gap-2">
+                      <ListChecks className="w-4 h-4 text-[#00F0FF]" />
+                      <span>Pre-Execution Task Plan — Review, Reorder &amp; Edit Steps</span>
+                    </h2>
+                    <p className="text-[11px] text-[#94A3B8]">
+                      Customize each step&apos;s focus instruction or toggle steps before approving execution.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setPlanReviewOpen(false)}
+                    className="text-[#94A3B8] hover:text-white cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="space-y-2">
+                  {planDraftSteps.map((step, idx) => (
+                    <div
+                      key={`${step.role}_${idx}`}
+                      className={`p-3 rounded-xl border flex flex-col sm:flex-row sm:items-center gap-2.5 ${
+                        step.included
+                          ? 'bg-[#05050A]/85 border-white/[0.1]'
+                          : 'bg-[#05050A]/35 border-white/[0.04] opacity-55'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-[200px]">
+                        <input
+                          type="checkbox"
+                          checked={step.included}
+                          onChange={(e) =>
+                            setPlanDraftSteps((prev) =>
+                              prev.map((p, i) => (i === idx ? { ...p, included: e.target.checked } : p))
+                            )
+                          }
+                          className="accent-[#00F0FF]"
+                        />
+                        <span className="text-xs font-semibold text-[#F8FAFC]">{step.title}</span>
+                      </div>
+
+                      <input
+                        type="text"
+                        value={step.customInstruction}
+                        onChange={(e) =>
+                          setPlanDraftSteps((prev) =>
+                            prev.map((p, i) =>
+                              i === idx ? { ...p, customInstruction: e.target.value } : p
+                            )
+                          )
+                        }
+                        className="flex-1 bg-[#0D1117] border border-white/[0.08] rounded-lg px-2.5 py-1.5 text-xs text-[#CBD5E1] focus:outline-none focus:border-[#00F0FF]"
+                      />
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => movePlanStep(idx, -1)}
+                          disabled={idx === 0}
+                          className="p-1.5 rounded bg-white/[0.04] hover:bg-white/[0.08] disabled:opacity-30 text-[#94A3B8] cursor-pointer"
+                          title="Move step up"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => movePlanStep(idx, 1)}
+                          disabled={idx === planDraftSteps.length - 1}
+                          className="p-1.5 rounded bg-white/[0.04] hover:bg-white/[0.08] disabled:opacity-30 text-[#94A3B8] cursor-pointer"
+                          title="Move step down"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="flex items-center justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setPlanReviewOpen(false)}
+                    className="px-3 py-1.5 rounded-lg bg-white/[0.05] text-xs text-[#CBD5E1] cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleConfirmPlanAndRun()}
+                    className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-[#00FF88] text-[#05050A] text-xs font-semibold cursor-pointer"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    <span>Confirm &amp; Execute Plan</span>
+                  </button>
+                </div>
+              </section>
+            )}
 
             {/* Execution History Drawer */}
             {showHistory && (
@@ -574,7 +1077,7 @@ export const AgentSwarm: React.FC = () => {
                       Completion Report Ready — User Approval Gate
                     </h2>
                     <p className="text-xs text-[#94A3B8]">
-                      Review the QA Agent&apos;s findings below before approving this multi-agent plan.
+                      Review the QA Agent&apos;s findings below before approving or exporting this multi-agent plan.
                       {activeHistoryRecord && activeHistoryRecord.approvalStatus !== 'pending' && (
                         <span className="ml-2 font-mono text-[#00FF88]">
                           Status: {activeHistoryRecord.approvalStatus.toUpperCase()}
@@ -583,7 +1086,15 @@ export const AgentSwarm: React.FC = () => {
                     </p>
                   </div>
                 </div>
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={exportSwarmReportMarkdown}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-white/[0.06] hover:bg-white/[0.1] border border-white/[0.12] text-[#F8FAFC] text-xs font-medium cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5 text-[#00F0FF]" />
+                    <span>Export .md</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => void handleApprovalDecision('approved')}

@@ -17,6 +17,12 @@ import { CommandPalette } from './components/layout/CommandPalette';
 import { CommandHub } from './components/command/CommandHub';
 
 // Lazy-load secondary workspaces to keep initial bundle snappy on Android WebView & mobile
+const HomeDashboard = lazy(() =>
+  import('./components/home/HomeDashboard').then((m) => ({ default: m.HomeDashboard }))
+);
+const FileManagerWorkspace = lazy(() =>
+  import('./components/files/FileManagerWorkspace').then((m) => ({ default: m.FileManagerWorkspace }))
+);
 const DeviceRemote = lazy(() =>
   import('./components/device/DeviceRemote').then((m) => ({ default: m.DeviceRemote }))
 );
@@ -128,7 +134,7 @@ export default function App() {
 
   return (
     <ErrorBoundary>
-      <div className="h-screen w-screen flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] overflow-hidden">
+      <div className="h-dvh w-screen flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] overflow-hidden">
         {/* Zone 1: Fixed 60px Top Header Bar */}
         <TopHeader />
 
@@ -149,11 +155,13 @@ export default function App() {
                 className="h-full w-full"
               >
                 <Suspense fallback={<WorkspaceFallback />}>
+                  {activeTab === 'home' && <HomeDashboard />}
                   {activeTab === 'command' && <CommandHub />}
                   {activeTab === 'device' && <DeviceRemote />}
                   {activeTab === 'studio' && <DevStudio />}
                   {activeTab === 'swarm' && <AgentSwarm />}
                   {activeTab === 'content' && <ContentStudio />}
+                  {activeTab === 'files' && <FileManagerWorkspace />}
                   {activeTab === 'memory' && <MemoryVault />}
                   {activeTab === 'api' && <ApiHub />}
                 </Suspense>

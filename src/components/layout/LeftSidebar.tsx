@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Bot,
   ChevronLeft,
@@ -6,30 +6,42 @@ import {
   Code2,
   Database,
   Film,
+  FolderOpen,
+  Home,
   KeyRound,
+  MessageSquare,
   Mic,
   Moon,
+  MoreHorizontal,
   Plus,
-  Radio,
+  Settings,
   Smartphone,
+  Sun,
+  X,
 } from 'lucide-react';
 import { useOSStore } from '../../store/useOSStore';
-import type { NavTab } from '../../types/os';
+import type { NavTab, ThemeMode } from '../../types/os';
 
 const NAV_ITEMS: Array<{
   id: NavTab;
   label: string;
   shortLabel: string;
   icon: React.ComponentType<{ className?: string }>;
+  primaryMobile?: boolean;
 }> = [
-  { id: 'command', label: 'Command Hub', shortLabel: 'Hub', icon: Radio },
-  { id: 'swarm', label: '10-Agent Swarm', shortLabel: 'Swarm', icon: Bot },
+  { id: 'home', label: 'Home', shortLabel: 'Home', icon: Home, primaryMobile: true },
+  { id: 'command', label: 'Chat', shortLabel: 'Chat', icon: MessageSquare, primaryMobile: true },
+  { id: 'swarm', label: 'Agent', shortLabel: 'Agent', icon: Bot, primaryMobile: true },
+  { id: 'content', label: 'Video Studio', shortLabel: 'Video', icon: Film, primaryMobile: true },
+  { id: 'files', label: 'Files', shortLabel: 'Files', icon: FolderOpen, primaryMobile: true },
+  { id: 'api', label: 'Models', shortLabel: 'Models', icon: KeyRound },
+  { id: 'device', label: 'Phone Control', shortLabel: 'Phone', icon: Smartphone },
   { id: 'studio', label: 'App Studio', shortLabel: 'Studio', icon: Code2 },
-  { id: 'content', label: 'Content Studio', shortLabel: 'Content', icon: Film },
-  { id: 'device', label: 'Device & Android', shortLabel: 'Device', icon: Smartphone },
-  { id: 'memory', label: 'Memory Vault', shortLabel: 'Vault', icon: Database },
-  { id: 'api', label: 'AI Brain & API', shortLabel: 'Brain', icon: KeyRound },
+  { id: 'memory', label: 'Memory Vault', shortLabel: 'Memory', icon: Database },
 ];
+
+const MOBILE_PRIMARY = NAV_ITEMS.filter((item) => item.primaryMobile);
+const MOBILE_SECONDARY = NAV_ITEMS.filter((item) => !item.primaryMobile);
 
 export const LeftSidebar: React.FC = () => {
   const {
@@ -40,9 +52,20 @@ export const LeftSidebar: React.FC = () => {
     startNewMission,
     wakeWordEnabled,
     toggleWakeWord,
-    ultraOled,
-    toggleUltraOled,
+    themeMode,
+    setThemeMode,
+    setSettingsOpen,
   } = useOSStore();
+
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+
+  const cycleTheme = () => {
+    const order: ThemeMode[] = ['dark', 'oled', 'light'];
+    const next = order[(order.indexOf(themeMode) + 1) % order.length];
+    setThemeMode(next);
+  };
+
+  const secondaryActive = MOBILE_SECONDARY.some((item) => item.id === activeTab);
 
   return (
     <>
@@ -55,12 +78,15 @@ export const LeftSidebar: React.FC = () => {
         <div className="p-3">
           <button
             type="button"
-            onClick={() => void startNewMission()}
+            onClick={() => {
+              void startNewMission();
+              setActiveTab('command');
+            }}
             className="w-full flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-[#00F0FF]/12 hover:bg-[#00F0FF]/20 border border-[#00F0FF]/35 text-[#00F0FF] text-sm font-semibold transition-all cursor-pointer whitespace-nowrap"
-            title="Start a fresh mission"
+            title="Start a fresh chat mission"
           >
             <Plus className="w-4 h-4 shrink-0" />
-            {!sidebarCollapsed && <span>New Mission</span>}
+            {!sidebarCollapsed && <span>New Chat</span>}
           </button>
         </div>
 
@@ -87,8 +113,20 @@ export const LeftSidebar: React.FC = () => {
           })}
         </nav>
 
-        {/* Bottom Controls: Wake-Word + Ultra-OLED + Collapse */}
+        {/* Bottom Controls: Settings + Wake-Word + Theme Mode + Collapse */}
         <div className="p-2.5 border-t border-white/[0.08] space-y-1.5">
+          <button
+            type="button"
+            onClick={() => setSettingsOpen(true)}
+            title="Settings, Voice, Avatar & Cloud Sync"
+            className={`w-full flex items-center gap-2 px-3 py-2 rounded-lg text-xs font-medium border bg-white/[0.02] border-white/[0.06] text-[#94A3B8] hover:text-[#F8FAFC] hover:border-[#00F0FF]/35 transition-colors cursor-pointer ${
+              sidebarCollapsed ? 'justify-center px-0' : ''
+            }`}
+          >
+            <Settings className="w-3.5 h-3.5 shrink-0" />
+            {!sidebarCollapsed && <span>Settings</span>}
+          </button>
+
           <button
             type="button"
             onClick={toggleWakeWord}
@@ -110,20 +148,26 @@ export const LeftSidebar: React.FC = () => {
 
           <button
             type="button"
-            onClick={toggleUltraOled}
-            title="Toggle Ultra-OLED Pure Black Theme"
+            onClick={cycleTheme}
+            title="Switch between Dark, Ultra-OLED, and Light themes"
             className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
-              ultraOled
-                ? 'bg-[#0088FF]/18 border-[#0088FF]/45 text-[#93C5FD]'
-                : 'bg-white/[0.02] border-white/[0.06] text-[#94A3B8] hover:text-[#F8FAFC]'
+              themeMode === 'light'
+                ? 'bg-sky-500/15 border-sky-500/40 text-sky-700'
+                : themeMode === 'oled'
+                  ? 'bg-[#0088FF]/18 border-[#0088FF]/45 text-[#93C5FD]'
+                  : 'bg-white/[0.02] border-white/[0.06] text-[#94A3B8] hover:text-[#F8FAFC]'
             } ${sidebarCollapsed ? 'justify-center px-0' : ''}`}
           >
             <span className="flex items-center gap-2">
-              <Moon className="w-3.5 h-3.5 shrink-0" />
-              {!sidebarCollapsed && <span>Ultra-OLED</span>}
+              {themeMode === 'light' ? (
+                <Sun className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Moon className="w-3.5 h-3.5 shrink-0" />
+              )}
+              {!sidebarCollapsed && <span>Theme</span>}
             </span>
             {!sidebarCollapsed && (
-              <span className="font-mono text-[11px]">{ultraOled ? 'ON' : 'OFF'}</span>
+              <span className="font-mono text-[11px] uppercase">{themeMode}</span>
             )}
           </button>
 
@@ -145,20 +189,99 @@ export const LeftSidebar: React.FC = () => {
         </div>
       </aside>
 
-      {/* Mobile Compact Bottom Tab Bar (56px height, scrollable horizontally across 7 tabs) */}
+      {/* Mobile More Drawer (Secondary Workspaces & Controls) */}
+      {mobileMoreOpen && (
+        <div
+          className="md:hidden fixed inset-0 z-40 bg-black/70 flex items-end"
+          onClick={() => setMobileMoreOpen(false)}
+        >
+          <div
+            className="w-full rounded-t-2xl cyber-glass border-b-0 p-4 pb-20 space-y-3"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold uppercase tracking-wider text-[#94A3B8]">
+                Workspaces &amp; Controls
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileMoreOpen(false)}
+                className="p-1 text-[#94A3B8] hover:text-[#F8FAFC]"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              {MOBILE_SECONDARY.map((item) => {
+                const Icon = item.icon;
+                const active = activeTab === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    onClick={() => {
+                      setActiveTab(item.id);
+                      setMobileMoreOpen(false);
+                    }}
+                    className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-xs font-medium ${
+                      active
+                        ? 'bg-[#00F0FF]/15 border-[#00F0FF]/45 text-[#00F0FF]'
+                        : 'bg-[#0D1117] border-white/[0.08] text-[#F8FAFC]'
+                    }`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0 text-[#00F0FF]" />
+                    <span className="truncate">{item.label}</span>
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={() => {
+                  setMobileMoreOpen(false);
+                  setSettingsOpen(true);
+                }}
+                className="flex items-center gap-2.5 px-3 py-2.5 rounded-xl border bg-[#0D1117] border-white/[0.08] text-xs font-medium text-[#F8FAFC]"
+              >
+                <Settings className="w-4 h-4 shrink-0 text-[#00F0FF]" />
+                <span>Settings</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleWakeWord}
+                className={`flex items-center gap-2.5 px-3 py-2.5 rounded-xl border text-xs font-medium ${
+                  wakeWordEnabled
+                    ? 'bg-[#00FF88]/12 border-[#00FF88]/40 text-[#00FF88]'
+                    : 'bg-[#0D1117] border-white/[0.08] text-[#94A3B8]'
+                }`}
+              >
+                <Mic className="w-4 h-4 shrink-0" />
+                <span>Wake-Word: {wakeWordEnabled ? 'ON' : 'OFF'}</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Mobile Compact Bottom Tab Bar (56px height, 5 Primary Tabs + More Sheet) */}
       <nav
         aria-label="Mobile FURQUAN AI navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 h-[56px] cyber-glass border-x-0 border-b-0 z-30 flex items-center justify-between overflow-x-auto px-1 gap-0.5"
+        className="md:hidden fixed bottom-0 inset-x-0 h-[56px] cyber-glass border-x-0 border-b-0 z-30 flex items-center justify-around px-1"
       >
-        {NAV_ITEMS.map((item) => {
+        {MOBILE_PRIMARY.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;
           return (
             <button
               key={item.id}
               type="button"
-              onClick={() => setActiveTab(item.id)}
-              className={`flex flex-col items-center justify-center min-w-[50px] flex-1 h-11 rounded-lg text-[10px] font-medium transition-colors shrink-0 ${
+              onClick={() => {
+                setActiveTab(item.id);
+                setMobileMoreOpen(false);
+              }}
+              className={`flex flex-col items-center justify-center flex-1 h-11 rounded-lg text-[10px] font-medium transition-colors ${
                 active ? 'text-[#00F0FF]' : 'text-[#94A3B8]'
               }`}
             >
@@ -167,6 +290,17 @@ export const LeftSidebar: React.FC = () => {
             </button>
           );
         })}
+
+        <button
+          type="button"
+          onClick={() => setMobileMoreOpen((o) => !o)}
+          className={`flex flex-col items-center justify-center flex-1 h-11 rounded-lg text-[10px] font-medium transition-colors ${
+            mobileMoreOpen || secondaryActive ? 'text-[#00F0FF]' : 'text-[#94A3B8]'
+          }`}
+        >
+          <MoreHorizontal className="w-4 h-4 mb-0.5" />
+          <span>More</span>
+        </button>
       </nav>
     </>
   );

@@ -192,6 +192,31 @@ export const apiClient = {
     signal?: AbortSignal
   ) => postJson<ContentStudioResponse>('/api/ai/content-studio', payload, signal),
 
+  generateVideoStoryboard: (
+    payload: {
+      description: string;
+      aspectRatio: '9:16' | '16:9' | '1:1';
+      language: 'hinglish' | 'hindi' | 'english';
+      clips: Array<{ index: number; name: string; kind: 'video' | 'image'; durationSec: number; width: number; height: number }>;
+    },
+    signal?: AbortSignal
+  ) =>
+    postJson<{
+      title: string;
+      voiceoverScript: string;
+      musicMood: string;
+      scenes: Array<{
+        clipIndex: number;
+        caption: string;
+        transition: string;
+        durationSec: number;
+        directionNote: string;
+      }>;
+      modelUsed: string;
+      latencyMs: number;
+      usage: TokenUsage;
+    }>('/api/ai/video-storyboard', payload, signal),
+
   draftReply: (
     payload: { sender: string; message: string; language: string; tone?: string },
     signal?: AbortSignal
@@ -201,4 +226,115 @@ export const apiClient = {
       payload,
       signal
     ),
+
+  streamCommand: async (
+    payload: {
+      prompt: string;
+      history: Array<{ role: string; text: string }>;
+      persona: string;
+      modelPreference: string;
+      memoryContext: string;
+      deviceContext: string;
+    },
+    handlers: {
+      onMeta?: (meta: { modelUsed: string; routeReason: string }) => void;
+      onChunk: (delta: string) => void;
+    },
+    signal?: AbortSignal
+  ): Promise<{
+    reply: string;
+    modelUsed: string;
+    routeReason: string;
+    latencyMs: number;
+    usage: TokenUsage;
+  }> => {
+    const res = await fetch(resolveApiUrl('/api/ai/command/stream'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal,
+    });
+
+    if (!res.ok || !res.body) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error((errData as { error?: string }).error || `Streaming request failed (${res.status})`);
+    }
+
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    let finalPayload: {
+      reply: string;
+      modelUsed: string;
+      routeReason: string;
+      latencyMs: number;
+      usage: TokenUsage;
+    } | null = null;
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+
+      const frames = buffer.split('\n\n');
+      buffer = frames.pop() ?? '';
+
+      for (const frame of frames) {
+        const lines = frame.split('\n');
+        let eventName = 'message';
+        let dataLine = '';
+        for (const line of lines) {
+          if (line.startsWith('event:')) eventName = line.slice(6).trim();
+          if (line.startsWith('data:')) dataLine += line.slice(5).trim();
+        }
+        if (!dataLine) continue;
+        const parsed = JSON.parse(dataLine);
+        if (eventName === 'meta') {
+          handlers.onMeta?.(parsed);
+        } else if (eventName === 'chunk' && typeof parsed.delta === 'string') {
+          handlers.onChunk(parsed.delta);
+        } else if (eventName === 'error') {
+          throw new Error(parsed.error || 'Stream error');
+        } else if (eventName === 'done') {
+          finalPayload = parsed;
+        }
+      }
+    }
+
+    if (!finalPayload) {
+      throw new Error('Stream ended before completion.');
+    }
+    return finalPayload;
+  },
+
+  testProvider: (
+    payload: { providerId: string; apiKey?: string; customBaseUrl?: string },
+    signal?: AbortSignal
+  ) =>
+    postJson<{ ok: boolean; latencyMs: number; models: string[]; message: string }>(
+      '/api/ai/provider-test',
+      payload,
+      signal
+    ),
+
+  sendProviderChat: (
+    payload: {
+      providerId: string;
+      modelId: string;
+      prompt: string;
+      history: Array<{ role: string; text: string }>;
+      persona: string;
+      apiKey: string;
+      customBaseUrl?: string;
+      freeAiMode: boolean;
+    },
+    signal?: AbortSignal
+  ) =>
+    postJson<{
+      reply: string;
+      modelUsed: string;
+      routeReason: string;
+      latencyMs: number;
+      usage: TokenUsage;
+    }>('/api/ai/provider-chat', payload, signal),
 };

@@ -1,15 +1,27 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Activity,
   Check,
   Cpu,
+  Eye,
+  EyeOff,
+  Globe,
+  KeyRound,
   Lock,
+  PlugZap,
   RefreshCw,
+  Search,
+  ShieldAlert,
   ShieldCheck,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { useOSStore } from '../../store/useOSStore';
-import { encryptLocalSecret, removeLocalSecret } from '../../services/vaultDb';
+import { apiClient } from '../../services/apiClient';
+import { decryptLocalSecret, encryptLocalSecret, removeLocalSecret } from '../../services/vaultDb';
+import { MODEL_MARKETPLACE, type ModelCapability } from '../../data/modelMarketplace';
+
+type MarketplaceFilter = 'all' | 'free' | 'local' | ModelCapability;
 
 export const ApiHub: React.FC = () => {
   const {
@@ -18,34 +30,129 @@ export const ApiHub: React.FC = () => {
     usageRecords,
     selectedModel,
     setSelectedModel,
+    freeAiMode,
+    setFreeAiMode,
+    selectedOllamaModel,
+    setSelectedOllamaModel,
+    customOpenAiBaseUrl,
+    customOpenAiModel,
+    setCustomOpenAiConfig,
     addLog,
   } = useOSStore();
 
   const [draftSecrets, setDraftSecrets] = useState<Record<string, string>>({});
+  const [revealSecret, setRevealSecret] = useState<Record<string, boolean>>({});
   const [savedNotice, setSavedNotice] = useState<string | null>(null);
+  const [testingProvider, setTestingProvider] = useState<Record<string, boolean>>({});
+  const [providerTestResults, setProviderTestResults] = useState<
+    Record<string, { ok: boolean; message: string; models?: string[] }>
+  >({});
+
+  // Ollama discovery state
   const [ollamaStatus, setOllamaStatus] = useState<string>('');
+  const [ollamaModels, setOllamaModels] = useState<string[]>([]);
   const [testingOllama, setTestingOllama] = useState(false);
+
+  // Marketplace filter/search state
+  const [marketQuery, setMarketQuery] = useState('');
+  const [marketFilter, setMarketFilter] = useState<MarketplaceFilter>('all');
+
+  // Custom endpoint draft inputs
+  const [customUrlInput, setCustomUrlInput] = useState(customOpenAiBaseUrl);
+  const [customModelInput, setCustomModelInput] = useState(customOpenAiModel);
 
   const totalTokens = usageRecords.reduce((acc, r) => acc + r.totalTokens, 0);
   const totalPromptTokens = usageRecords.reduce((acc, r) => acc + r.promptTokens, 0);
   const totalCompletionTokens = usageRecords.reduce((acc, r) => acc + r.completionTokens, 0);
   const totalCostUsd = usageRecords.reduce((acc, r) => acc + r.estimatedCostUsd, 0);
 
+  const filteredMarketplace = useMemo(() => {
+    const q = marketQuery.trim().toLowerCase();
+    return MODEL_MARKETPLACE.filter((m) => {
+      if (marketFilter === 'free' && !m.isFreeEligible) return false;
+      if (marketFilter === 'local' && m.pricingTier !== 'local_free') return false;
+      if (
+        marketFilter !== 'all' &&
+        marketFilter !== 'free' &&
+        marketFilter !== 'local' &&
+        !m.capabilities.includes(marketFilter)
+      ) {
+        return false;
+      }
+      if (!q) return true;
+      return (
+        m.displayName.toLowerCase().includes(q) ||
+        m.providerName.toLowerCase().includes(q) ||
+        m.modelId.toLowerCase().includes(q) ||
+        m.description.toLowerCase().includes(q)
+      );
+    });
+  }, [marketQuery, marketFilter]);
+
   const handleSaveLocalCredential = async (providerId: string, providerName: string) => {
     const val = (draftSecrets[providerId] ?? '').trim();
     if (!val) return;
-    await encryptLocalSecret(providerId, val);
-    updateProviderState(providerId, { hasLocalCredential: true, enabled: true });
+    const maskedHint = await encryptLocalSecret(providerId, val);
+    updateProviderState(providerId, {
+      hasLocalCredential: true,
+      enabled: true,
+      maskedHint,
+    });
     setDraftSecrets((prev) => ({ ...prev, [providerId]: '' }));
+    setRevealSecret((prev) => ({ ...prev, [providerId]: false }));
     setSavedNotice(providerId);
-    addLog('success', 'VAULT', `Encrypted ${providerName} credential with AES-256-GCM in local IndexedDB.`);
+    addLog('success', 'VAULT', `Encrypted ${providerName} credential with AES-256-GCM (${maskedHint}).`);
     window.setTimeout(() => setSavedNotice(null), 2000);
   };
 
   const handleClearLocalCredential = async (providerId: string, providerName: string) => {
     await removeLocalSecret(providerId);
-    updateProviderState(providerId, { hasLocalCredential: false, enabled: false });
+    updateProviderState(providerId, {
+      hasLocalCredential: false,
+      enabled: false,
+      maskedHint: undefined,
+    });
+    setProviderTestResults((prev) => {
+      const next = { ...prev };
+      delete next[providerId];
+      return next;
+    });
     addLog('warn', 'VAULT', `Removed local encrypted credential for ${providerName}.`);
+  };
+
+  const handleTestProvider = async (providerId: string, providerName: string) => {
+    setTestingProvider((prev) => ({ ...prev, [providerId]: true }));
+    try {
+      let apiKey = (draftSecrets[providerId] ?? '').trim();
+      if (!apiKey && providerId !== 'gemini-managed') {
+        apiKey = (await decryptLocalSecret(providerId)) ?? '';
+      }
+
+      if (providerId === 'custom-openai') {
+        setCustomOpenAiConfig(customUrlInput.trim(), customModelInput.trim() || 'custom');
+      }
+
+      const res = await apiClient.testProvider({
+        providerId,
+        apiKey: apiKey || undefined,
+        customBaseUrl: providerId === 'custom-openai' ? customUrlInput.trim() : undefined,
+      });
+
+      setProviderTestResults((prev) => ({
+        ...prev,
+        [providerId]: { ok: res.ok, message: res.message, models: res.models },
+      }));
+      addLog(res.ok ? 'success' : 'error', 'PROVIDER', `${providerName}: ${res.message}`);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Connection test failed.';
+      setProviderTestResults((prev) => ({
+        ...prev,
+        [providerId]: { ok: false, message: msg },
+      }));
+      addLog('error', 'PROVIDER', `${providerName}: ${msg}`);
+    } finally {
+      setTestingProvider((prev) => ({ ...prev, [providerId]: false }));
+    }
   };
 
   const handleTestOllama = async () => {
@@ -55,34 +162,108 @@ export const ApiHub: React.FC = () => {
       const res = await fetch('http://localhost:11434/api/tags');
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const data = await res.json();
-      const count = Array.isArray(data.models) ? data.models.length : 0;
-      setOllamaStatus(`Connected! Found ${count} local Ollama model(s) ready for offline inference.`);
-      addLog('success', 'OLLAMA', `Local Ollama verified (${count} models available).`);
+      const models: string[] = Array.isArray(data.models)
+        ? data.models.map((m: { name?: string }) => String(m.name ?? '')).filter(Boolean)
+        : [];
+      setOllamaModels(models);
+      if (models.length > 0 && !models.includes(selectedOllamaModel)) {
+        setSelectedOllamaModel(models[0]);
+      }
+      setOllamaStatus(
+        models.length > 0
+          ? `Connected! Discovered ${models.length} local model(s): ${models.slice(0, 5).join(', ')}.`
+          : 'Connected to Ollama, but no pulled models found. Run `ollama pull llama3.2`.'
+      );
+      addLog('success', 'OLLAMA', `Local Ollama verified (${models.length} model(s)).`);
     } catch {
-      setOllamaStatus('Ollama not reachable on localhost:11434. Start Ollama locally with OLLAMA_ORIGINS=* to enable browser offline routing.');
-      addLog('warn', 'OLLAMA', 'Local Ollama daemon not running on localhost:11434.');
+      setOllamaStatus(
+        'Ollama not reachable on localhost:11434. Start Ollama locally (`OLLAMA_ORIGINS=* ollama serve`) for ₹0 offline inference.'
+      );
+      addLog('warn', 'OLLAMA', 'Local Ollama daemon not reachable on localhost:11434.');
     } finally {
       setTestingOllama(false);
     }
+  };
+
+  const toRoutePreference = (providerId: string, modelId: string, id: string): string => {
+    if (id === 'auto' || id === 'gemini-4-hydrogen' || id === 'gemini-3.5-flash-lite' || id === 'ollama-local') {
+      return id;
+    }
+    if (providerId === 'custom-openai') {
+      return `custom-openai:${customModelInput.trim() || customOpenAiModel || 'custom'}`;
+    }
+    return `${providerId}:${modelId}`;
+  };
+
+  const handleSelectMarketplaceModel = (m: (typeof MODEL_MARKETPLACE)[number]) => {
+    if (freeAiMode && !m.isFreeEligible) {
+      addLog('warn', 'FREE-AI', `Blocked paid model "${m.displayName}" because Free AI Mode is enabled.`);
+      return;
+    }
+    const route = toRoutePreference(m.providerId, m.modelId, m.id);
+    if (
+      m.providerId !== 'gemini-managed' &&
+      m.providerId !== 'ollama' &&
+      !providers.find((p) => p.id === m.providerId)?.hasLocalCredential
+    ) {
+      addLog(
+        'warn',
+        'MODEL',
+        `Selected ${m.displayName}, add your ${m.providerName} API key below before sending messages.`
+      );
+    }
+    setSelectedModel(route);
   };
 
   return (
     <div className="h-full flex flex-col min-h-0 overflow-hidden">
       <div className="px-5 py-3.5 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
-          <h1 className="text-base font-semibold text-[#F8FAFC]">Universal AI Brain, Smart Router &amp; Token Tracker</h1>
+          <h1 className="text-base font-semibold text-[#F8FAFC]">AI Model Marketplace &amp; API Key Manager</h1>
           <p className="text-xs text-[#94A3B8]">
-            Managed Gemini Server Engine runs automatically; optional companion provider profiles are encrypted locally with Web Crypto AES-256-GCM.
+            Verified multi-provider routing across Built-in Gemini, Local Ollama, Groq, OpenRouter, and Custom HTTPS endpoints.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 text-xs text-[#00FF88] font-mono">
-          <ShieldCheck className="w-4 h-4" />
-          <span>AES-256-GCM Local Vault</span>
+        <div className="flex items-center gap-2.5">
+          <button
+            type="button"
+            onClick={() => setFreeAiMode(!freeAiMode)}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold border cursor-pointer transition-colors ${
+              freeAiMode
+                ? 'bg-[#00FF88]/15 border-[#00FF88]/45 text-[#00FF88]'
+                : 'bg-[#FFB800]/12 border-[#FFB800]/40 text-[#FFB800]'
+            }`}
+          >
+            {freeAiMode ? <ShieldCheck className="w-3.5 h-3.5" /> : <ShieldAlert className="w-3.5 h-3.5" />}
+            <span>Free AI Mode: {freeAiMode ? 'ON (Strict)' : 'OFF'}</span>
+          </button>
         </div>
       </div>
 
       <div className="flex-1 overflow-y-auto p-5 pb-20 md:pb-6 space-y-5">
+        {/* Free AI Mode Policy Banner */}
+        <section className="p-3.5 rounded-2xl bg-[#05050A]/80 border border-[#00F0FF]/25 flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="space-y-0.5">
+            <div className="font-semibold text-[#F8FAFC] flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-[#00F0FF]" />
+              <span>
+                {freeAiMode
+                  ? 'Free AI Mode Active — Commercial Paid APIs Blocked'
+                  : 'Hybrid Mode Active — Free + Commercial Paid APIs Allowed'}
+              </span>
+            </div>
+            <p className="text-[#94A3B8]">
+              {freeAiMode
+                ? 'FURQUAN AI never silently switches to paid models and never claims unlimited free AI. Quota-free offline execution is available via Local Ollama.'
+                : 'Paid providers (OpenAI, Anthropic, DeepSeek, Perplexity) are unlocked when you provide your encrypted API key below.'}
+            </p>
+          </div>
+          <span className="font-mono text-[11px] text-[#00F0FF] px-2.5 py-1 rounded-lg bg-[#00F0FF]/10 border border-[#00F0FF]/30">
+            Active: {selectedModel}
+          </span>
+        </section>
+
         {/* Real-Time Token & Cost Summary Strip */}
         <section className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="cyber-panel rounded-2xl p-4">
@@ -96,7 +277,7 @@ export const ApiHub: React.FC = () => {
           </div>
 
           <div className="cyber-panel rounded-2xl p-4">
-            <div className="text-xs text-[#94A3B8]">Estimated Session Cost</div>
+            <div className="text-xs text-[#94A3B8]">Estimated API Cost</div>
             <div className="text-2xl font-bold font-mono tabular-nums text-[#00FF88] mt-1">
               ${totalCostUsd.toFixed(4)}
             </div>
@@ -106,26 +287,41 @@ export const ApiHub: React.FC = () => {
           </div>
 
           <div className="cyber-panel rounded-2xl p-4">
-            <div className="text-xs text-[#94A3B8]">Active Router Policy</div>
-            <div className="text-base font-semibold text-[#00F0FF] mt-1.5 truncate">
+            <div className="text-xs text-[#94A3B8]">Active Route</div>
+            <div className="text-sm font-semibold text-[#00F0FF] mt-1.5 truncate" title={selectedModel}>
               {selectedModel === 'auto' ? 'Smart Auto-Router' : selectedModel}
             </div>
             <div className="text-[11px] text-[#94A3B8] mt-1">
-              Fast cmds → Flash-Lite · Coding → Gemini 4 Flash
+              AES-256-GCM Encrypted Vault
             </div>
           </div>
 
           <div className="cyber-panel rounded-2xl p-4 flex flex-col justify-between">
-            <div className="text-xs text-[#94A3B8]">Offline Local Engine</div>
-            <button
-              type="button"
-              disabled={testingOllama}
-              onClick={() => void handleTestOllama()}
-              className="mt-2 inline-flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-[#00F0FF]/12 border border-[#00F0FF]/35 text-[#00F0FF] text-xs font-semibold cursor-pointer"
-            >
-              <RefreshCw className={`w-3.5 h-3.5 ${testingOllama ? 'animate-spin' : ''}`} />
-              <span>Probe Local Ollama</span>
-            </button>
+            <div className="text-xs text-[#94A3B8]">Local Ollama (₹0 Offline)</div>
+            <div className="flex items-center gap-1.5 mt-2">
+              {ollamaModels.length > 0 && (
+                <select
+                  value={selectedOllamaModel}
+                  onChange={(e) => setSelectedOllamaModel(e.target.value)}
+                  className="flex-1 min-w-0 bg-[#05050A] border border-white/[0.1] rounded-lg px-2 py-1.5 text-[11px] font-mono text-[#F8FAFC]"
+                >
+                  {ollamaModels.map((om) => (
+                    <option key={om} value={om}>
+                      {om}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <button
+                type="button"
+                disabled={testingOllama}
+                onClick={() => void handleTestOllama()}
+                className="flex-1 inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#00F0FF]/12 border border-[#00F0FF]/35 text-[#00F0FF] text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${testingOllama ? 'animate-spin' : ''}`} />
+                <span>{ollamaModels.length > 0 ? 'Refresh' : 'Probe Ollama'}</span>
+              </button>
+            </div>
           </div>
         </section>
 
@@ -135,45 +331,148 @@ export const ApiHub: React.FC = () => {
           </div>
         )}
 
-        {/* Smart Auto-Model Router Selection */}
-        <section className="cyber-panel rounded-2xl p-4 space-y-3">
-          <div className="flex items-center justify-between">
+        {/* AI Model Marketplace */}
+        <section className="cyber-panel rounded-2xl p-4 space-y-3.5">
+          <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-sm font-semibold text-[#F8FAFC] flex items-center gap-2">
               <Cpu className="w-4 h-4 text-[#00F0FF]" />
-              <span>Smart Auto-Model Router</span>
+              <span>AI Model Marketplace ({filteredMarketplace.length})</span>
             </h2>
+
+            <div className="relative w-full sm:w-64">
+              <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
+              <input
+                type="text"
+                value={marketQuery}
+                onChange={(e) => setMarketQuery(e.target.value)}
+                placeholder="Filter models, capabilities..."
+                className="w-full bg-[#05050A] border border-white/[0.1] rounded-xl pl-8 pr-3 py-1.5 text-xs text-[#F8FAFC] focus:outline-none focus:border-[#00F0FF]"
+              />
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
-            {[
-              { id: 'auto', title: 'Smart Auto-Router', detail: 'Automatically matches simple device cmds to Flash-Lite and coding/research to Gemini 4 Flash.' },
-              { id: 'gemini-4-hydrogen', title: 'Gemini 4 Flash', detail: 'Force balanced high-capability reasoning for every prompt.' },
-              { id: 'gemini-3.5-flash-lite', title: 'Gemini Flash-Lite', detail: 'Lowest latency & minimal token footprint for rapid voice actions.' },
-              { id: 'ollama-local', title: 'Local Ollama', detail: 'Route Command Hub directly to localhost:11434 with zero cloud calls.' },
-            ].map((route) => (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(
+              [
+                { id: 'all', label: 'All Models' },
+                { id: 'free', label: 'Free-Tier / Local' },
+                { id: 'local', label: 'Offline ₹0' },
+                { id: 'coding', label: 'Coding' },
+                { id: 'reasoning', label: 'Reasoning' },
+                { id: 'vision', label: 'Vision' },
+                { id: 'fast', label: 'Low Latency' },
+              ] as const
+            ).map((f) => (
               <button
-                key={route.id}
+                key={f.id}
                 type="button"
-                onClick={() => setSelectedModel(route.id)}
-                className={`text-left p-3.5 rounded-xl border transition-colors cursor-pointer ${
-                  selectedModel === route.id
-                    ? 'bg-[#00F0FF]/12 border-[#00F0FF]/45'
-                    : 'bg-[#05050A]/75 border-white/[0.08] hover:border-white/20'
+                onClick={() => setMarketFilter(f.id)}
+                className={`px-2.5 py-1 rounded-lg text-[11px] font-medium border cursor-pointer ${
+                  marketFilter === f.id
+                    ? 'bg-[#00F0FF]/15 border-[#00F0FF]/45 text-[#00F0FF]'
+                    : 'bg-[#05050A] border-white/[0.08] text-[#94A3B8] hover:text-[#F8FAFC]'
                 }`}
               >
-                <div className="text-xs font-semibold text-[#F8FAFC]">{route.title}</div>
-                <div className="text-[11px] text-[#94A3B8] mt-1 leading-snug">{route.detail}</div>
+                {f.label}
               </button>
             ))}
           </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {filteredMarketplace.map((m) => {
+              const route = toRoutePreference(m.providerId, m.modelId, m.id);
+              const isSelected = selectedModel === route;
+              const blockedByFreeMode = freeAiMode && !m.isFreeEligible;
+              const provState = providers.find((p) => p.id === m.providerId);
+              const needsKey =
+                m.providerId !== 'gemini-managed' &&
+                m.providerId !== 'ollama' &&
+                !provState?.hasLocalCredential;
+
+              return (
+                <div
+                  key={m.id}
+                  className={`p-3.5 rounded-xl border flex flex-col justify-between gap-2.5 transition-colors ${
+                    isSelected
+                      ? 'bg-[#00F0FF]/10 border-[#00F0FF]/55'
+                      : 'bg-[#05050A]/80 border-white/[0.08]'
+                  }`}
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-xs font-semibold text-[#F8FAFC] truncate">{m.displayName}</div>
+                        <div className="text-[11px] font-mono text-[#94A3B8] truncate">
+                          {m.providerName} · {m.contextLimit}
+                        </div>
+                      </div>
+                      <span
+                        className={`text-[10px] font-mono px-1.5 py-0.5 rounded border shrink-0 ${
+                          m.pricingTier === 'local_free'
+                            ? 'bg-[#00FF88]/10 border-[#00FF88]/35 text-[#00FF88]'
+                            : m.pricingTier === 'free_quota'
+                              ? 'bg-[#00F0FF]/10 border-[#00F0FF]/35 text-[#00F0FF]'
+                              : 'bg-[#FFB800]/10 border-[#FFB800]/35 text-[#FFB800]'
+                        }`}
+                      >
+                        {m.pricingTier === 'local_free'
+                          ? 'LOCAL ₹0'
+                          : m.pricingTier === 'free_quota'
+                            ? 'FREE TIER'
+                            : 'PAID'}
+                      </span>
+                    </div>
+
+                    <p className="text-[11px] text-[#CBD5E1] leading-snug">{m.description}</p>
+                    <p className="text-[10px] text-[#94A3B8] leading-snug">{m.freeTierNote}</p>
+                    {m.hardwareRequirement && (
+                      <p className="text-[10px] font-mono text-[#00FF88]/90">{m.hardwareRequirement}</p>
+                    )}
+
+                    <div className="flex flex-wrap gap-1 pt-0.5">
+                      {m.capabilities.map((cap) => (
+                        <span
+                          key={cap}
+                          className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.07] text-[#94A3B8]"
+                        >
+                          {cap}
+                        </span>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.06]">
+                    <span className="text-[10px] font-mono text-[#94A3B8]">
+                      {needsKey ? 'Add API key below' : 'Ready'}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={blockedByFreeMode}
+                      onClick={() => handleSelectMarketplaceModel(m)}
+                      className={`px-3 py-1 rounded-lg text-[11px] font-semibold cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                        isSelected
+                          ? 'bg-[#00FF88] text-[#05050A]'
+                          : 'bg-[#00F0FF]/15 border border-[#00F0FF]/40 text-[#00F0FF] hover:bg-[#00F0FF]/25'
+                      }`}
+                    >
+                      {blockedByFreeMode ? 'Paid Locked' : isSelected ? 'Active' : 'Use Model'}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </section>
 
-        {/* Multi-Provider Hub (Built-in Gemini + Companion Local Encrypted Providers) */}
+        {/* API Key Manager & Live Connection Tester */}
         <section className="space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="text-sm font-semibold text-[#F8FAFC]">Multi-Provider Routing Registry</h2>
+            <h2 className="text-sm font-semibold text-[#F8FAFC] flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-[#00F0FF]" />
+              <span>API Key Manager &amp; Custom Endpoint Settings</span>
+            </h2>
             <span className="text-[11px] text-[#94A3B8]">
-              Transparent pricing: built-in Gemini is quota-limited (not unlimited free); local Ollama is ₹0 offline.
+              Keys stay AES-256-GCM encrypted in IndexedDB; verified over TLS only during live tests/requests.
             </span>
           </div>
 
@@ -191,14 +490,17 @@ export const ApiHub: React.FC = () => {
                   : prov.pricingTier === 'paid'
                     ? 'text-[#FFB800]'
                     : 'text-[#00F0FF]';
+              const testRes = providerTestResults[prov.id];
+              const isTesting = Boolean(testingProvider[prov.id]);
+              const isRevealed = Boolean(revealSecret[prov.id]);
 
               return (
                 <div key={prov.id} className="cyber-panel rounded-2xl p-4 space-y-3">
                   <div className="flex items-start justify-between gap-2">
-                    <div>
+                    <div className="min-w-0">
                       <div className="text-sm font-semibold text-[#F8FAFC]">{prov.name}</div>
-                      <div className="text-[11px] font-mono text-[#94A3B8] mt-0.5">
-                        {prov.defaultModel} · ${prov.costPer1MTokens.toFixed(2)} / 1M ·{' '}
+                      <div className="text-[11px] font-mono text-[#94A3B8] mt-0.5 truncate">
+                        {prov.id === 'custom-openai' ? customUrlInput : prov.endpoint} ·{' '}
                         <span className={tierColor}>{tierLabel}</span>
                       </div>
                     </div>
@@ -212,53 +514,157 @@ export const ApiHub: React.FC = () => {
                       {prov.category === 'managed'
                         ? 'Built-in Active'
                         : prov.category === 'local'
-                          ? 'Local Endpoint'
+                          ? 'Local Daemon'
                           : prov.hasLocalCredential
-                            ? 'Encrypted in Vault'
-                            : 'Standby'}
+                            ? prov.maskedHint || 'Encrypted'
+                            : 'No Key'}
                     </span>
                   </div>
 
                   <p className="text-xs text-[#94A3B8] leading-relaxed">{prov.notes}</p>
 
-                {/* Built-in Gemini never asks for an API key; external companion providers allow local AES-GCM vault storage */}
-                {prov.category === 'cloud' && (
-                  <div className="flex items-center gap-2 pt-1">
-                    <div className="relative flex-1">
-                      <Lock className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
-                      <input
-                        type="password"
-                        value={draftSecrets[prov.id] ?? ''}
-                        onChange={(e) =>
-                          setDraftSecrets((prev) => ({ ...prev, [prov.id]: e.target.value }))
-                        }
-                        placeholder={
-                          prov.hasLocalCredential
-                            ? 'Stored (AES-256-GCM) · enter to rotate'
-                            : `Local ${prov.name} token (AES-GCM encrypted)...`
-                        }
-                        className="w-full bg-[#05050A] border border-white/[0.08] rounded-xl pl-8 pr-3 py-1.5 text-xs font-mono text-[#F8FAFC] focus:outline-none focus:border-[#00F0FF]"
-                      />
+                  {prov.id === 'custom-openai' && (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                      <div>
+                        <label className="block text-[10px] font-mono text-[#94A3B8] mb-1">
+                          Public HTTPS Base URL
+                        </label>
+                        <input
+                          type="url"
+                          value={customUrlInput}
+                          onChange={(e) => {
+                            setCustomUrlInput(e.target.value);
+                            setCustomOpenAiConfig(e.target.value, customModelInput);
+                          }}
+                          placeholder="https://api.together.xyz/v1"
+                          className="w-full bg-[#05050A] border border-white/[0.1] rounded-lg px-2.5 py-1.5 text-xs font-mono text-[#F8FAFC] focus:outline-none focus:border-[#00F0FF]"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-mono text-[#94A3B8] mb-1">
+                          Model ID
+                        </label>
+                        <input
+                          type="text"
+                          value={customModelInput}
+                          onChange={(e) => {
+                            setCustomModelInput(e.target.value);
+                            setCustomOpenAiConfig(customUrlInput, e.target.value);
+                          }}
+                          placeholder="meta-llama/Llama-3.3-70B-Instruct-Turbo-Free"
+                          className="w-full bg-[#05050A] border border-white/[0.1] rounded-lg px-2.5 py-1.5 text-xs font-mono text-[#F8FAFC] focus:outline-none focus:border-[#00F0FF]"
+                        />
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => void handleSaveLocalCredential(prov.id, prov.name)}
-                      className="px-3 py-1.5 rounded-xl bg-[#00F0FF]/12 border border-[#00F0FF]/35 text-[#00F0FF] text-xs font-semibold cursor-pointer whitespace-nowrap"
-                    >
-                      {savedNotice === prov.id ? <Check className="w-3.5 h-3.5" /> : 'Encrypt'}
-                    </button>
-                    {prov.hasLocalCredential && (
+                  )}
+
+                  {prov.category === 'cloud' && (
+                    <div className="flex flex-wrap items-center gap-2 pt-1">
+                      <div className="relative flex-1 min-w-[180px]">
+                        <Lock className="w-3.5 h-3.5 text-[#64748B] absolute left-3 top-1/2 -translate-y-1/2" />
+                        <input
+                          type={isRevealed ? 'text' : 'password'}
+                          value={draftSecrets[prov.id] ?? ''}
+                          onChange={(e) =>
+                            setDraftSecrets((prev) => ({ ...prev, [prov.id]: e.target.value }))
+                          }
+                          placeholder={
+                            prov.hasLocalCredential
+                              ? `Stored (${prov.maskedHint || 'encrypted'}) · enter to replace`
+                              : `Paste ${prov.name} API key...`
+                          }
+                          className="w-full bg-[#05050A] border border-white/[0.08] rounded-xl pl-8 pr-8 py-1.5 text-xs font-mono text-[#F8FAFC] focus:outline-none focus:border-[#00F0FF]"
+                        />
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setRevealSecret((prev) => ({ ...prev, [prov.id]: !prev[prov.id] }))
+                          }
+                          title={isRevealed ? 'Hide key' : 'Reveal draft key'}
+                          className="absolute right-2.5 top-1/2 -translate-y-1/2 text-[#64748B] hover:text-[#CBD5E1] cursor-pointer"
+                        >
+                          {isRevealed ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                        </button>
+                      </div>
+
                       <button
                         type="button"
-                        onClick={() => void handleClearLocalCredential(prov.id, prov.name)}
-                        title="Remove encrypted credential"
-                        className="p-1.5 text-[#94A3B8] hover:text-[#FF2A5F] cursor-pointer"
+                        onClick={() => void handleSaveLocalCredential(prov.id, prov.name)}
+                        className="px-3 py-1.5 rounded-xl bg-[#00F0FF]/12 border border-[#00F0FF]/35 text-[#00F0FF] text-xs font-semibold cursor-pointer whitespace-nowrap"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        {savedNotice === prov.id ? <Check className="w-3.5 h-3.5" /> : 'Save Key'}
                       </button>
-                    )}
-                  </div>
-                )}
+
+                      <button
+                        type="button"
+                        disabled={isTesting}
+                        onClick={() => void handleTestProvider(prov.id, prov.name)}
+                        className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.1] text-xs text-[#CBD5E1] cursor-pointer whitespace-nowrap"
+                      >
+                        <PlugZap className={`w-3.5 h-3.5 text-[#00F0FF] ${isTesting ? 'animate-pulse' : ''}`} />
+                        <span>{isTesting ? 'Testing...' : 'Test'}</span>
+                      </button>
+
+                      {prov.hasLocalCredential && (
+                        <button
+                          type="button"
+                          onClick={() => void handleClearLocalCredential(prov.id, prov.name)}
+                          title="Delete stored key"
+                          className="p-1.5 text-[#94A3B8] hover:text-[#FF2A5F] cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {prov.category === 'managed' && (
+                    <div className="flex items-center gap-2 pt-1">
+                      <button
+                        type="button"
+                        disabled={isTesting}
+                        onClick={() => void handleTestProvider(prov.id, prov.name)}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#00FF88]/12 border border-[#00FF88]/35 text-[#00FF88] text-xs font-semibold cursor-pointer"
+                      >
+                        <Globe className={`w-3.5 h-3.5 ${isTesting ? 'animate-spin' : ''}`} />
+                        <span>{isTesting ? 'Testing Server Engine...' : 'Test Built-in Gemini'}</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {testRes && (
+                    <div
+                      className={`p-2.5 rounded-xl text-[11px] font-mono border ${
+                        testRes.ok
+                          ? 'bg-[#00FF88]/8 border-[#00FF88]/30 text-[#00FF88]'
+                          : 'bg-[#FF2A5F]/10 border-[#FF2A5F]/35 text-[#FDA4AF]'
+                      }`}
+                    >
+                      <div>{testRes.message}</div>
+                      {testRes.models && testRes.models.length > 0 && (
+                        <div className="mt-1.5 flex flex-wrap gap-1">
+                          {testRes.models.slice(0, 4).map((dm) => {
+                            const route = `${prov.id}:${dm}`;
+                            const blocked =
+                              freeAiMode &&
+                              (['openai', 'anthropic', 'deepseek', 'perplexity'].includes(prov.id) ||
+                                (prov.id === 'openrouter' && !dm.endsWith(':free')));
+                            return (
+                              <button
+                                key={dm}
+                                type="button"
+                                disabled={blocked}
+                                onClick={() => setSelectedModel(route)}
+                                className="px-2 py-0.5 rounded bg-black/40 border border-white/15 text-[#F8FAFC] hover:border-[#00F0FF] cursor-pointer disabled:opacity-40"
+                              >
+                                Use {dm}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
                 </div>
               );
             })}
@@ -279,7 +685,7 @@ export const ApiHub: React.FC = () => {
 
           {usageRecords.length === 0 ? (
             <div className="p-6 text-center text-xs text-[#94A3B8]">
-              No AI requests logged yet. Send a command in Command Hub, Dev Studio, or Agent Swarm to inspect live token metrics.
+              No AI requests logged yet. Send a command in Command Hub, Dev Studio, or Agent Workspace to inspect live token metrics.
             </div>
           ) : (
             <div className="overflow-x-auto">

@@ -1,7 +1,9 @@
 import { create } from 'zustand';
 import type {
   ActionProposal,
+  AssistantMood,
   AuditLogEntry,
+  AvatarConfig,
   ChatMessage,
   ContentProject,
   ConversationThread,
@@ -23,9 +25,11 @@ import type {
   SubAgentState,
   SwarmExecutionRecord,
   TerminalLog,
+  ThemeMode,
   UsageRecord,
+  WorkspaceFileItem,
 } from '../types/os';
-import { vaultDb, listStoredSecretIds } from '../services/vaultDb';
+import { vaultDb, listStoredSecretsMeta } from '../services/vaultDb';
 import { bridgeClient } from '../services/bridgeClient';
 import { DEFAULT_STARTUP_PHOTO } from '../services/imageUtils';
 import { playKillSwitchTone } from '../services/soundFx';
@@ -55,6 +59,31 @@ export interface CloudUser {
 
 const STARTUP_PROFILE_KEY = 'aetheros_startup_profile_v1';
 const TTS_VOICE_KEY = 'furquan_ai_tts_voice_v1';
+const TTS_GENDER_KEY = 'furquan_ai_tts_gender_v1';
+const AVATAR_CONFIG_KEY = 'furquan_avatar_config_v1';
+const THEME_MODE_KEY = 'furquan_theme_mode_v1';
+const FREE_AI_MODE_KEY = 'furquan_free_ai_mode_v1';
+const OLLAMA_MODEL_KEY = 'furquan_ollama_model_v1';
+const CUSTOM_OPENAI_URL_KEY = 'furquan_custom_openai_url_v1';
+const CUSTOM_OPENAI_MODEL_KEY = 'furquan_custom_openai_model_v1';
+
+const DEFAULT_AVATAR_CONFIG: AvatarConfig = {
+  enabled: true,
+  style: 'cyber-suit',
+  auraColor: 'cyan',
+  hairTint: 'midnight',
+};
+
+function loadSavedAvatarConfig(): AvatarConfig {
+  if (typeof window === 'undefined') return DEFAULT_AVATAR_CONFIG;
+  try {
+    const raw = window.localStorage.getItem(AVATAR_CONFIG_KEY);
+    if (!raw) return DEFAULT_AVATAR_CONFIG;
+    return { ...DEFAULT_AVATAR_CONFIG, ...(JSON.parse(raw) as Partial<AvatarConfig>) };
+  } catch {
+    return DEFAULT_AVATAR_CONFIG;
+  }
+}
 
 const DEFAULT_STARTUP_PROFILE: StartupProfile = {
   photoUrl: DEFAULT_STARTUP_PHOTO,
@@ -62,6 +91,55 @@ const DEFAULT_STARTUP_PROFILE: StartupProfile = {
   greetingLine: 'Welcome back',
   splashEnabled: true,
 };
+
+function applyDocumentTheme(mode: ThemeMode) {
+  if (typeof document === 'undefined') return;
+  const root = document.documentElement;
+  root.classList.remove('dark', 'light', 'ultra-oled');
+  if (mode === 'light') {
+    root.classList.add('light');
+  } else if (mode === 'oled') {
+    root.classList.add('dark', 'ultra-oled');
+  } else {
+    root.classList.add('dark');
+  }
+}
+
+function loadSavedThemeMode(): ThemeMode {
+  if (typeof window === 'undefined') return 'dark';
+  try {
+    const v = window.localStorage.getItem(THEME_MODE_KEY);
+    if (v === 'light' || v === 'oled' || v === 'dark') {
+      applyDocumentTheme(v);
+      return v;
+    }
+  } catch {
+    // Ignore storage errors
+  }
+  applyDocumentTheme('dark');
+  return 'dark';
+}
+
+function loadSavedBoolean(key: string, fallback: boolean): boolean {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    const v = window.localStorage.getItem(key);
+    if (v === 'true') return true;
+    if (v === 'false') return false;
+  } catch {
+    // Ignore
+  }
+  return fallback;
+}
+
+function loadSavedString(key: string, fallback = ''): string {
+  if (typeof window === 'undefined') return fallback;
+  try {
+    return window.localStorage.getItem(key) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
 
 function loadInitialStartupProfile(): StartupProfile {
   if (typeof window === 'undefined') return DEFAULT_STARTUP_PROFILE;
@@ -90,15 +168,11 @@ function saveStartupProfile(profile: StartupProfile) {
 }
 
 function loadSavedVoiceName(): string {
-  if (typeof window === 'undefined') return '';
-  try {
-    return window.localStorage.getItem(TTS_VOICE_KEY) ?? '';
-  } catch {
-    return '';
-  }
+  return loadSavedString(TTS_VOICE_KEY, '');
 }
 
 const initialStartupProfile = loadInitialStartupProfile();
+const initialThemeMode = loadSavedThemeMode();
 
 function makeWelcomeMessage(): ChatMessage {
   return {
@@ -503,6 +577,17 @@ const INITIAL_PROVIDERS: ProviderProfile[] = [
     enabled: false,
     notes: 'Paid web-grounded search synthesis provider.',
   },
+  {
+    id: 'custom-openai',
+    name: 'Custom OpenAI-Compatible Endpoint',
+    category: 'cloud',
+    pricingTier: 'quota',
+    defaultModel: 'custom',
+    endpoint: 'https://api.together.xyz/v1',
+    costPer1MTokens: 0,
+    enabled: false,
+    notes: 'Connect any HTTPS OpenAI-compatible gateway (Together, Fireworks, Cerebras, GitHub Models, or remote tunnel) via SSRF-checked proxy.',
+  },
 ];
 
 export const INITIAL_SUB_AGENTS: SubAgentState[] = [
@@ -529,7 +614,12 @@ interface OSStore {
   settingsOpen: boolean;
   commandPaletteOpen: boolean;
   queuedCommand: string | null;
+  themeMode: ThemeMode;
   ultraOled: boolean;
+  freeAiMode: boolean;
+  selectedOllamaModel: string;
+  customOpenAiBaseUrl: string;
+  customOpenAiModel: string;
   startupProfile: StartupProfile;
   showSplash: boolean;
   safetyMode: SafetyMode;
@@ -539,8 +629,14 @@ interface OSStore {
   wakeWordEnabled: boolean;
   ttsEnabled: boolean;
   ttsVoiceName: string;
+  ttsVoiceGender: 'auto' | 'female' | 'male';
   isSpeaking: boolean;
+  speechPulse: number;
   orbState: OrbState;
+  assistantMood: AssistantMood;
+  avatarConfig: AvatarConfig;
+  workspaceFiles: WorkspaceFileItem[];
+  videoStudioQueue: WorkspaceFileItem[];
   killSwitchCount: number;
   activeAbortController: AbortController | null;
 
@@ -610,7 +706,11 @@ interface OSStore {
   toggleSidebar: () => void;
   toggleRightDrawer: () => void;
   setSettingsOpen: (open: boolean) => void;
+  setThemeMode: (mode: ThemeMode) => void;
   toggleUltraOled: () => void;
+  setFreeAiMode: (enabled: boolean) => void;
+  setSelectedOllamaModel: (model: string) => void;
+  setCustomOpenAiConfig: (baseUrl: string, model: string) => void;
   toggleSafetyMode: () => void;
   setSelectedModel: (model: string) => void;
   setPersona: (persona: PersonaId) => void;
@@ -618,8 +718,18 @@ interface OSStore {
   toggleWakeWord: () => void;
   toggleTts: () => void;
   setTtsVoiceName: (name: string) => void;
+  setTtsVoiceGender: (gender: 'auto' | 'female' | 'male') => void;
   setIsSpeaking: (speaking: boolean) => void;
+  setSpeechPulse: (pulse: number) => void;
   setOrbState: (state: OrbState) => void;
+  setAssistantMood: (mood: AssistantMood) => void;
+  updateAvatarConfig: (patch: Partial<AvatarConfig>) => void;
+  addWorkspaceFiles: (files: WorkspaceFileItem[]) => void;
+  toggleWorkspaceFileSelected: (id: string) => void;
+  renameWorkspaceFile: (id: string, newName: string) => void;
+  removeWorkspaceFile: (id: string) => void;
+  sendFilesToVideoStudio: (files: WorkspaceFileItem[]) => void;
+  clearVideoStudioQueue: () => void;
   setBridgeUrl: (url: string) => void;
   setBridgeConnection: (device: 'phone' | 'laptop', connected: boolean) => void;
   setBatteryInfo: (level: number | null, charging: boolean) => void;
@@ -635,6 +745,8 @@ interface OSStore {
 
   // Multi-Chat & Mission
   addMessage: (msg: ChatMessage) => void;
+  updateMessage: (messageId: string, patch: Partial<ChatMessage>) => void;
+  truncateMessagesBefore: (messageId: string, inclusive?: boolean) => void;
   updateActionStatus: (
     messageId: string,
     actionId: string,
@@ -696,13 +808,18 @@ interface OSStore {
 const initialThread = makeDefaultConversation();
 
 export const useOSStore = create<OSStore>((set, get) => ({
-  activeTab: 'command',
+  activeTab: 'home',
   sidebarCollapsed: false,
   rightDrawerOpen: true,
   settingsOpen: false,
   commandPaletteOpen: false,
   queuedCommand: null,
-  ultraOled: false,
+  themeMode: initialThemeMode,
+  ultraOled: initialThemeMode === 'oled',
+  freeAiMode: loadSavedBoolean(FREE_AI_MODE_KEY, true),
+  selectedOllamaModel: loadSavedString(OLLAMA_MODEL_KEY, 'llama3.2'),
+  customOpenAiBaseUrl: loadSavedString(CUSTOM_OPENAI_URL_KEY, 'https://api.together.xyz/v1'),
+  customOpenAiModel: loadSavedString(CUSTOM_OPENAI_MODEL_KEY, 'meta-llama/Llama-3.3-70B-Instruct-Turbo-Free'),
   startupProfile: initialStartupProfile,
   showSplash: initialStartupProfile.splashEnabled,
   safetyMode: 'safe',
@@ -712,8 +829,14 @@ export const useOSStore = create<OSStore>((set, get) => ({
   wakeWordEnabled: false,
   ttsEnabled: true,
   ttsVoiceName: loadSavedVoiceName(),
+  ttsVoiceGender: (loadSavedString(TTS_GENDER_KEY, 'female') as 'auto' | 'female' | 'male') || 'female',
   isSpeaking: false,
+  speechPulse: 0,
   orbState: 'idle',
+  assistantMood: 'greeting',
+  avatarConfig: loadSavedAvatarConfig(),
+  workspaceFiles: [],
+  videoStudioQueue: [],
   killSwitchCount: 0,
   activeAbortController: null,
 
@@ -825,7 +948,7 @@ export const useOSStore = create<OSStore>((set, get) => ({
         macros,
         projects,
         usage,
-        secretIds,
+        secretsMeta,
         conversations,
         contentProjects,
         auditLogs,
@@ -836,12 +959,14 @@ export const useOSStore = create<OSStore>((set, get) => ({
         vaultDb.getMacros(),
         vaultDb.getProjects(),
         vaultDb.getUsage(),
-        listStoredSecretIds(),
+        listStoredSecretsMeta(),
         vaultDb.getConversations(),
         vaultDb.getContentProjects(),
         vaultDb.getAuditLogs(),
         vaultDb.getSwarmHistory(),
       ]);
+
+      const secretMap = new Map(secretsMeta.map((s) => [s.id, s.maskedHint]));
 
       if (memories.length === 0) {
         for (const m of INITIAL_MEMORIES) await vaultDb.saveMemory(m);
@@ -881,8 +1006,9 @@ export const useOSStore = create<OSStore>((set, get) => ({
             ? p
             : {
                 ...p,
-                hasLocalCredential: secretIds.includes(p.id),
-                enabled: p.id === 'ollama' ? true : secretIds.includes(p.id),
+                hasLocalCredential: secretMap.has(p.id),
+                maskedHint: secretMap.get(p.id),
+                enabled: p.id === 'ollama' ? true : secretMap.has(p.id),
               }
         ),
       }));
@@ -1030,12 +1156,59 @@ export const useOSStore = create<OSStore>((set, get) => ({
   toggleSidebar: () => set((s) => ({ sidebarCollapsed: !s.sidebarCollapsed })),
   toggleRightDrawer: () => set((s) => ({ rightDrawerOpen: !s.rightDrawerOpen })),
   setSettingsOpen: (open) => set({ settingsOpen: open }),
-  toggleUltraOled: () =>
-    set((s) => {
-      const next = !s.ultraOled;
-      document.documentElement.classList.toggle('ultra-oled', next);
-      return { ultraOled: next };
-    }),
+  setThemeMode: (mode) => {
+    applyDocumentTheme(mode);
+    try {
+      window.localStorage.setItem(THEME_MODE_KEY, mode);
+    } catch {
+      // Ignore
+    }
+    set({ themeMode: mode, ultraOled: mode === 'oled' });
+    get().addLog('info', 'THEME', `Switched appearance to ${mode.toUpperCase()} theme.`);
+  },
+  toggleUltraOled: () => {
+    const cur = get().themeMode;
+    const next: ThemeMode = cur === 'oled' ? 'dark' : 'oled';
+    get().setThemeMode(next);
+  },
+  setFreeAiMode: (enabled) => {
+    try {
+      window.localStorage.setItem(FREE_AI_MODE_KEY, String(enabled));
+    } catch {
+      // Ignore
+    }
+    const curModel = get().selectedModel;
+    const paidPrefixes = ['openai:', 'anthropic:', 'deepseek:', 'perplexity:'];
+    const isCurrentPaid = paidPrefixes.some((p) => curModel.startsWith(p));
+    set({
+      freeAiMode: enabled,
+      selectedModel: enabled && isCurrentPaid ? 'auto' : curModel,
+    });
+    get().addLog(
+      enabled ? 'success' : 'warn',
+      'FREE-AI',
+      enabled
+        ? 'Free AI Mode enabled — locked to free-tier & local models (no silent paid fallback).'
+        : 'Free AI Mode disabled — commercial paid API keys unlocked if configured.'
+    );
+  },
+  setSelectedOllamaModel: (model) => {
+    try {
+      window.localStorage.setItem(OLLAMA_MODEL_KEY, model);
+    } catch {
+      // Ignore
+    }
+    set({ selectedOllamaModel: model });
+  },
+  setCustomOpenAiConfig: (baseUrl, model) => {
+    try {
+      window.localStorage.setItem(CUSTOM_OPENAI_URL_KEY, baseUrl);
+      window.localStorage.setItem(CUSTOM_OPENAI_MODEL_KEY, model);
+    } catch {
+      // Ignore
+    }
+    set({ customOpenAiBaseUrl: baseUrl, customOpenAiModel: model });
+  },
   toggleSafetyMode: () =>
     set((s) => {
       const next: SafetyMode = s.safetyMode === 'safe' ? 'autonomous' : 'safe';
@@ -1047,6 +1220,15 @@ export const useOSStore = create<OSStore>((set, get) => ({
       return { safetyMode: next };
     }),
   setSelectedModel: (model) => {
+    const freeOnly = get().freeAiMode;
+    if (
+      freeOnly &&
+      (['openai:', 'anthropic:', 'deepseek:', 'perplexity:'].some((p) => model.startsWith(p)) ||
+        (model.startsWith('openrouter:') && !model.endsWith(':free')))
+    ) {
+      get().addLog('warn', 'FREE-AI', `Blocked paid model "${model}" while Free AI Mode is ON.`);
+      return;
+    }
     set({ selectedModel: model });
     get().addLog('info', 'ROUTER', `Active model preference set to "${model}".`);
   },
@@ -1072,8 +1254,81 @@ export const useOSStore = create<OSStore>((set, get) => ({
     }
     set({ ttsVoiceName: name });
   },
-  setIsSpeaking: (isSpeaking) => set({ isSpeaking }),
-  setOrbState: (orbState) => set({ orbState }),
+  setTtsVoiceGender: (gender) => {
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(TTS_GENDER_KEY, gender);
+      } catch {
+        // Ignore
+      }
+    }
+    set({ ttsVoiceGender: gender });
+  },
+  setIsSpeaking: (isSpeaking) =>
+    set((s) => ({
+      isSpeaking,
+      assistantMood: isSpeaking ? 'talking' : s.assistantMood === 'talking' ? 'idle' : s.assistantMood,
+    })),
+  setSpeechPulse: (speechPulse) => set({ speechPulse }),
+  setOrbState: (orbState) =>
+    set({
+      orbState,
+      assistantMood:
+        orbState === 'listening'
+          ? 'listening'
+          : orbState === 'thinking'
+            ? 'thinking'
+            : orbState === 'executing'
+              ? 'completed'
+              : orbState === 'error'
+                ? 'error'
+                : 'idle',
+    }),
+  setAssistantMood: (assistantMood) => set({ assistantMood }),
+  updateAvatarConfig: (patch) =>
+    set((s) => {
+      const next = { ...s.avatarConfig, ...patch };
+      if (typeof window !== 'undefined') {
+        try {
+          window.localStorage.setItem(AVATAR_CONFIG_KEY, JSON.stringify(next));
+        } catch {
+          // Ignore
+        }
+      }
+      return { avatarConfig: next };
+    }),
+  addWorkspaceFiles: (files) =>
+    set((s) => {
+      const existingNames = new Set(s.workspaceFiles.map((f) => `${f.folderPath}/${f.name}`));
+      const unique = files.filter((f) => !existingNames.has(`${f.folderPath}/${f.name}`));
+      return { workspaceFiles: [...unique, ...s.workspaceFiles] };
+    }),
+  toggleWorkspaceFileSelected: (id) =>
+    set((s) => ({
+      workspaceFiles: s.workspaceFiles.map((f) =>
+        f.id === id ? { ...f, selected: !f.selected } : f
+      ),
+    })),
+  renameWorkspaceFile: (id, newName) =>
+    set((s) => ({
+      workspaceFiles: s.workspaceFiles.map((f) =>
+        f.id === id ? { ...f, name: newName.trim() || f.name, modifiedAt: Date.now() } : f
+      ),
+    })),
+  removeWorkspaceFile: (id) =>
+    set((s) => {
+      const target = s.workspaceFiles.find((f) => f.id === id);
+      if (target?.objectUrl?.startsWith('blob:')) {
+        URL.revokeObjectURL(target.objectUrl);
+      }
+      return { workspaceFiles: s.workspaceFiles.filter((f) => f.id !== id) };
+    }),
+  sendFilesToVideoStudio: (files) =>
+    set({
+      videoStudioQueue: files,
+      activeTab: 'content',
+    }),
+  clearVideoStudioQueue: () => set({ videoStudioQueue: [] }),
   setBridgeUrl: (bridgeUrl) => set({ bridgeUrl }),
   setBridgeConnection: (device, connected) =>
     set((s) => ({
@@ -1151,6 +1406,40 @@ export const useOSStore = create<OSStore>((set, get) => ({
         messages: nextMessages,
         conversations: nextConversations.sort((a, b) => b.updatedAt - a.updatedAt),
       };
+    });
+  },
+
+  updateMessage: (messageId, patch) => {
+    set((s) => {
+      const nextMessages = s.messages.map((m) => (m.id === messageId ? { ...m, ...patch } : m));
+      let updatedThread: ConversationThread | null = null;
+      const nextConversations = s.conversations.map((c) => {
+        if (c.id !== s.activeConversationId) return c;
+        updatedThread = { ...c, messages: nextMessages, updatedAt: Date.now() };
+        return updatedThread;
+      });
+      if (updatedThread) {
+        void vaultDb.saveConversation(updatedThread).catch(() => {});
+      }
+      return { messages: nextMessages, conversations: nextConversations };
+    });
+  },
+
+  truncateMessagesBefore: (messageId, inclusive = true) => {
+    set((s) => {
+      const idx = s.messages.findIndex((m) => m.id === messageId);
+      if (idx < 0) return {};
+      const nextMessages = s.messages.slice(0, inclusive ? idx : idx + 1);
+      let updatedThread: ConversationThread | null = null;
+      const nextConversations = s.conversations.map((c) => {
+        if (c.id !== s.activeConversationId) return c;
+        updatedThread = { ...c, messages: nextMessages, updatedAt: Date.now() };
+        return updatedThread;
+      });
+      if (updatedThread) {
+        void vaultDb.saveConversation(updatedThread).catch(() => {});
+      }
+      return { messages: nextMessages, conversations: nextConversations };
     });
   },
 

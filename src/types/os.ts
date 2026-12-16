@@ -1,15 +1,50 @@
 export type NavTab =
+  | 'home'
   | 'command'
-  | 'device'
-  | 'studio'
   | 'swarm'
   | 'content'
-  | 'memory'
-  | 'api';
+  | 'files'
+  | 'api'
+  | 'device'
+  | 'studio'
+  | 'memory';
 
 export type SafetyMode = 'autonomous' | 'safe';
 
 export type OrbState = 'idle' | 'listening' | 'thinking' | 'executing' | 'error';
+
+export type AssistantMood =
+  | 'idle'
+  | 'talking'
+  | 'listening'
+  | 'thinking'
+  | 'greeting'
+  | 'completed'
+  | 'error';
+
+export interface AvatarConfig {
+  enabled: boolean;
+  style: 'cyber-suit' | 'holo-core' | 'pearl-tech';
+  auraColor: 'cyan' | 'electric-blue' | 'violet' | 'emerald';
+  hairTint: 'midnight' | 'silver' | 'sapphire';
+}
+
+export interface WorkspaceFileItem {
+  id: string;
+  name: string;
+  size: number;
+  mimeType: string;
+  kind: 'image' | 'video' | 'pdf' | 'document' | 'audio' | 'other';
+  folderPath: string;
+  objectUrl?: string;
+  textPreview?: string;
+  width?: number;
+  height?: number;
+  durationSec?: number;
+  selected?: boolean;
+  source: 'local' | 'directory' | 'generated';
+  modifiedAt: number;
+}
 
 export type PersonaId = 'jarvis' | 'boss' | 'coder' | 'tutor';
 
@@ -214,8 +249,11 @@ export interface ProviderProfile {
   costPer1MTokens: number;
   enabled: boolean;
   hasLocalCredential?: boolean;
+  maskedHint?: string;
   notes: string;
 }
+
+export type ThemeMode = 'dark' | 'oled' | 'light';
 
 export interface SwarmStepOutput {
   role: SubAgentRole;

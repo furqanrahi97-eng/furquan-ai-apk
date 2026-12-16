@@ -8,6 +8,7 @@ import {
   Copy,
   Cpu,
   Download,
+  ExternalLink,
   Eye,
   FileCode,
   FileText,
@@ -16,6 +17,7 @@ import {
   Image as ImageIcon,
   Laptop,
   MessageSquare,
+  Mic,
   Moon,
   Phone,
   PhoneCall,
@@ -36,18 +38,28 @@ import {
 import { useOSStore } from '../../store/useOSStore';
 import { apiClient } from '../../services/apiClient';
 import { bridgeClient } from '../../services/bridgeClient';
+import { nativeAndroid, type NativePermissionStates } from '../../services/nativeAndroidPlugin';
 import {
   ANDROID_TERMUX_BRIDGE_SCRIPT,
   LAPTOP_NODE_BRIDGE_SCRIPT,
   LAPTOP_PYTHON_BRIDGE_SCRIPT,
 } from '../../services/bridgeScripts';
 
-type RemoteSubTab = 'comms' | 'vision' | 'permissions' | 'files' | 'bridge';
+type RemoteSubTab = 'dashboard' | 'comms' | 'vision' | 'permissions' | 'files' | 'bridge';
 
 interface PermissionRow {
   name: string;
   label: string;
+  why: string;
   state: string;
+}
+
+interface PhoneActionHistoryItem {
+  id: string;
+  action: string;
+  via: string;
+  status: 'ok' | 'info' | 'blocked';
+  timestamp: string;
 }
 
 export const DeviceRemote: React.FC = () => {
@@ -60,6 +72,7 @@ export const DeviceRemote: React.FC = () => {
     universalClipboard,
     setUniversalClipboard,
     remoteFiles,
+    addRemoteFile,
     deleteRemoteFile,
     bridgeUrl,
     setBridgeUrl,
@@ -71,7 +84,9 @@ export const DeviceRemote: React.FC = () => {
     createAbortController,
   } = useOSStore();
 
-  const [subTab, setSubTab] = useState<RemoteSubTab>('comms');
+  const auditLogs = useOSStore((s) => s.auditLogs);
+  const recordAuditLog = useOSStore((s) => s.recordAuditLog);
+  const [subTab, setSubTab] = useState<RemoteSubTab>('dashboard');
   const [contactSearch, setContactSearch] = useState('');
   const [activeCall, setActiveCall] = useState<{ name: string; phone: string; speaker: boolean } | null>(null);
   const [msgTarget, setMsgTarget] = useState(contacts[0]?.name ?? 'Mom');
@@ -80,7 +95,7 @@ export const DeviceRemote: React.FC = () => {
   const [msgText, setMsgText] = useState('');
   const [draftingId, setDraftingId] = useState<string | null>(null);
 
-  // Vision OCR state
+  // Vision OCR + Camera state
   const [visionImage, setVisionImage] = useState<string | null>(null);
   const [visionPrompt, setVisionPrompt] = useState(
     'Read all visible text (OCR), identify clickable controls on screen, and guide the next action.'
@@ -94,6 +109,7 @@ export const DeviceRemote: React.FC = () => {
   const [fileSearch, setFileSearch] = useState('');
   const [laptopCmd, setLaptopCmd] = useState('uptime');
   const [laptopOutput, setLaptopOutput] = useState('');
+  const localDocPickerRef = useRef<HTMLInputElement>(null);
 
   // Bridge Setup state
   const [bridgeConnecting, setBridgeConnecting] = useState(false);
@@ -101,39 +117,178 @@ export const DeviceRemote: React.FC = () => {
   const [selectedScript, setSelectedScript] = useState<'node' | 'python' | 'android'>('node');
   const [copiedScript, setCopiedScript] = useState(false);
 
-  // Android / Web Permissions & Hardware Inspector state
+  // Android / Web Permissions & Native Phone Control Dashboard state
   const [permRows, setPermRows] = useState<PermissionRow[]>([]);
+  const [nativeState, setNativeState] = useState<NativePermissionStates | null>(null);
+  const [permActionMsg, setPermActionMsg] = useState('');
   const [shareText, setShareText] = useState('Shared from FURQUAN AI Assistant');
   const [shareStatus, setShareStatus] = useState('');
+  const [phoneHistory, setPhoneHistory] = useState<PhoneActionHistoryItem[]>([]);
+  const [customPackage, setCustomPackage] = useState('');
+
+  const pushPhoneHistory = (action: string, via: string, status: PhoneActionHistoryItem['status'] = 'ok') => {
+    setPhoneHistory((prev) => [
+      {
+        id: `pa_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+        action,
+        via,
+        status,
+        timestamp: new Date().toLocaleTimeString('en-GB', { hour12: false }),
+      },
+      ...prev.slice(0, 14),
+    ]);
+  };
 
   const inspectPermissions = async () => {
-    const checks: Array<{ name: PermissionName; label: string }> = [
-      { name: 'microphone' as PermissionName, label: 'Microphone (Voice & Wake-Word)' },
-      { name: 'camera' as PermissionName, label: 'Camera (Vision & Photo)' },
-      { name: 'notifications' as PermissionName, label: 'System Notifications' },
-      { name: 'clipboard-read' as PermissionName, label: 'Clipboard Read' },
+    const ns = await nativeAndroid.getPermissionStates();
+    setNativeState(ns);
+    const rows: PermissionRow[] = [
+      {
+        name: 'microphone',
+        label: 'Microphone',
+        why: 'Required for Hindi/English Voice Orb, Wake-Word, and voice tasks.',
+        state: ns.microphone,
+      },
+      {
+        name: 'camera',
+        label: 'Camera',
+        why: 'Required for live photo capture into Screen Vision OCR.',
+        state: ns.camera,
+      },
+      {
+        name: 'notifications',
+        label: 'Notifications',
+        why: 'Used to display completion alerts and scheduled reminders.',
+        state: ns.notifications,
+      },
+      {
+        name: 'accessibility',
+        label: 'Accessibility Helper (Opt-In)',
+        why: 'Enables explicit user-triggered Android navigation actions (never reads passwords).',
+        state: ns.accessibilityEnabled ? 'granted' : ns.isNativeAndroid ? 'off-in-settings' : 'android-apk-only',
+      },
+      {
+        name: 'notification_listener',
+        label: 'Notification Listener (Opt-In)',
+        why: 'Reads recent alerts only when explicitly toggled on in Android Notification Access.',
+        state: ns.notificationListenerEnabled ? 'granted' : ns.isNativeAndroid ? 'off-in-settings' : 'android-apk-only',
+      },
     ];
-    const results: PermissionRow[] = [];
-    for (const c of checks) {
-      try {
-        if (navigator.permissions?.query) {
-          const st = await navigator.permissions.query({ name: c.name });
-          results.push({ name: c.name, label: c.label, state: st.state });
-        } else {
-          results.push({ name: c.name, label: c.label, state: 'browser-managed' });
-        }
-      } catch {
-        results.push({ name: c.name, label: c.label, state: 'prompt-on-use' });
-      }
-    }
-    setPermRows(results);
+    setPermRows(rows);
   };
 
   useEffect(() => {
-    if (subTab === 'permissions') {
-      void inspectPermissions();
+    void inspectPermissions();
+  }, []);
+
+  const handleLaunchAndroidApp = async (app: string) => {
+    const res = await nativeAndroid.launchApp(app);
+    setPermActionMsg(res.message);
+    pushPhoneHistory(`Launch ${app}`, res.via, res.ok ? 'ok' : 'info');
+    addLog(res.ok ? 'success' : 'info', 'ANDROID', res.message);
+    await recordAuditLog({
+      actionType: 'launch_app',
+      target: app,
+      decision: res.ok ? 'approved' : 'blocked',
+      detail: res.message,
+    });
+  };
+
+  const handleOpenAndroidSettings = async (
+    section: 'main' | 'wifi' | 'bluetooth' | 'sound' | 'display' | 'accessibility' | 'notification_listener' | 'app_details'
+  ) => {
+    const res = await nativeAndroid.openSystemSettings(section);
+    setPermActionMsg(res.message);
+    pushPhoneHistory(`Open Settings (${section})`, nativeAndroid.isNative() ? 'android_native' : 'web_info', res.ok ? 'ok' : 'info');
+    addLog(res.ok ? 'success' : 'info', 'SETTINGS', res.message);
+  };
+
+  const handleRequestNotificationTest = async () => {
+    if (typeof Notification === 'undefined') {
+      setPermActionMsg('Notifications API unavailable in this WebView/browser.');
+      return;
     }
-  }, [subTab]);
+    try {
+      const perm = await Notification.requestPermission();
+      await inspectPermissions();
+      if (perm === 'granted') {
+        new Notification('FURQUAN AI', {
+          body: 'Notification test succeeded! Android/Web alerts are ready.',
+        });
+        setPermActionMsg('Notification permission granted and test alert sent.');
+        addLog('success', 'NOTIFY', 'Sent live notification test.');
+      } else {
+        setPermActionMsg(`Notification permission status: ${perm}.`);
+      }
+    } catch {
+      setPermActionMsg('Unable to trigger system notification in this browser context.');
+    }
+  };
+
+  const handleTestMicrophone = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setPermActionMsg('Microphone media API unavailable.');
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      stream.getTracks().forEach((t) => t.stop());
+      await inspectPermissions();
+      setPermActionMsg('Microphone access verified and released cleanly.');
+      addLog('success', 'MIC', 'Verified microphone runtime permission.');
+    } catch {
+      setPermActionMsg('Microphone permission denied or no mic hardware found.');
+    }
+  };
+
+  const handleCameraSnapshot = async () => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      visionFileRef.current?.click();
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'environment' } });
+      const video = document.createElement('video');
+      video.srcObject = stream;
+      await video.play();
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.min(video.videoWidth || 1280, 1280);
+      canvas.height = Math.round((canvas.width / (video.videoWidth || 1280)) * (video.videoHeight || 720));
+      canvas.getContext('2d')?.drawImage(video, 0, 0, canvas.width, canvas.height);
+      stream.getTracks().forEach((t) => t.stop());
+      setVisionImage(canvas.toDataURL('image/jpeg', 0.85));
+      setSubTab('vision');
+      addLog('success', 'CAMERA', 'Captured camera photo into Vision OCR workspace.');
+    } catch {
+      addLog('warn', 'CAMERA', 'Camera access denied or cancelled — you can upload a photo instead.');
+    }
+  };
+
+  const handlePickLocalDocuments = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files ?? []);
+    files.forEach((file) => {
+      const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+      const type: 'doc' | 'code' | 'image' | 'archive' = file.type.startsWith('image/')
+        ? 'image'
+        : ['ts', 'tsx', 'js', 'py', 'kt', 'json', 'html', 'css'].includes(ext)
+          ? 'code'
+          : ['zip', 'tar', 'gz'].includes(ext)
+            ? 'archive'
+            : 'doc';
+      addRemoteFile({
+        name: file.name,
+        device: 'phone',
+        path: `picked://${file.name}`,
+        size: `${Math.max(1, Math.round(file.size / 1024))} KB`,
+        type,
+        modified: 'Just picked',
+      });
+    });
+    if (files.length > 0) {
+      addLog('success', 'FILES', `Added ${files.length} picked local document(s) to explorer.`);
+    }
+    e.target.value = '';
+  };
 
   const handleNativeShare = async () => {
     if (!shareText.trim()) return;
@@ -358,22 +513,25 @@ export const DeviceRemote: React.FC = () => {
     window.setTimeout(() => setCopiedScript(false), 1800);
   };
 
+  const isAnyBridgeConnected = phoneConnected || laptopConnected;
+
   return (
     <div className="h-full flex flex-col min-h-0 overflow-hidden">
       {/* Sub-Header & Segmented Tabs */}
       <div className="px-5 py-3.5 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
-          <h1 className="text-base font-semibold text-[#F8FAFC]">Device, Android 16 Permissions &amp; Bridge</h1>
+          <h1 className="text-base font-semibold text-[#F8FAFC]">Phone Control Dashboard &amp; Android 16 Bridge</h1>
           <p className="text-xs text-[#94A3B8]">
-            Manage Android/Web permissions, calls, Hindi/Hinglish messaging, screen OCR, files, and local companion bridge.
+            Manage Kotlin Capacitor permissions, launch permitted apps &amp; settings, capture screen/camera OCR, and run Companion Bridge.
           </p>
         </div>
 
         <div className="flex items-center gap-1 p-1 rounded-xl bg-[#05050A] border border-white/[0.08] overflow-x-auto">
           {(
             [
+              { id: 'dashboard', label: 'Control Dashboard' },
               { id: 'comms', label: 'Calls & SMS' },
-              { id: 'vision', label: 'Vision & System' },
+              { id: 'vision', label: 'Vision & Toggles' },
               { id: 'permissions', label: 'Permissions & Android' },
               { id: 'files', label: 'Laptop & Files' },
               { id: 'bridge', label: 'Bridge Setup' },
@@ -397,6 +555,226 @@ export const DeviceRemote: React.FC = () => {
 
       {/* Scrollable Workspace Body */}
       <div className="flex-1 overflow-y-auto p-5 pb-20 md:pb-6">
+        {subTab === 'dashboard' && (
+          <div className="space-y-5 max-w-6xl">
+            {/* Connected Services Overview */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="cyber-panel rounded-2xl p-4 space-y-1.5">
+                <div className="flex items-center justify-between text-xs text-[#94A3B8]">
+                  <span>Capacitor Kotlin Module</span>
+                  <span className={`font-mono ${nativeState?.isNativeAndroid ? 'text-[#00FF88]' : 'text-[#00F0FF]'}`}>
+                    {nativeState?.isNativeAndroid ? `SDK ${nativeState.androidSdk}` : 'WEB RUNTIME'}
+                  </span>
+                </div>
+                <div className="text-sm font-semibold text-[#F8FAFC]">
+                  {nativeState?.isNativeAndroid ? 'FurquanControlPlugin Active' : 'Browser / PWA Mode'}
+                </div>
+                <p className="text-[11px] text-[#94A3B8]">
+                  {nativeState?.isNativeAndroid
+                    ? `${nativeState.deviceModel} · Official Android Intents, SAF & MediaStore ready.`
+                    : 'Using browser Web APIs + app deep links. Build APK for full Kotlin PackageManager & Settings Intents.'}
+                </p>
+              </div>
+
+              <div className="cyber-panel rounded-2xl p-4 space-y-1.5">
+                <div className="flex items-center justify-between text-xs text-[#94A3B8]">
+                  <span>Permission Guard Status</span>
+                  <span className="font-mono text-[#00FF88]">
+                    {permRows.filter((r) => r.state === 'granted').length}/{permRows.length || 5} GRANTED
+                  </span>
+                </div>
+                <div className="text-sm font-semibold text-[#F8FAFC]">Android 16 Safe Permissions</div>
+                <div className="flex flex-wrap gap-1.5 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => void handleTestMicrophone()}
+                    className="px-2 py-1 rounded-md bg-[#00F0FF]/12 text-[#00F0FF] text-[11px] font-medium cursor-pointer"
+                  >
+                    Grant Mic
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleRequestNotificationTest()}
+                    className="px-2 py-1 rounded-md bg-[#00FF88]/12 text-[#00FF88] text-[11px] font-medium cursor-pointer"
+                  >
+                    Grant Alerts
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSubTab('permissions')}
+                    className="px-2 py-1 rounded-md bg-white/[0.05] text-[#CBD5E1] text-[11px] cursor-pointer"
+                  >
+                    Manage All →
+                  </button>
+                </div>
+              </div>
+
+              <div className="cyber-panel rounded-2xl p-4 space-y-1.5">
+                <div className="flex items-center justify-between text-xs text-[#94A3B8]">
+                  <span>Connected Companion Bridge</span>
+                  <span className={`font-mono ${isAnyBridgeConnected ? 'text-[#00FF88]' : 'text-[#FFB800]'}`}>
+                    {isAnyBridgeConnected ? 'CONNECTED' : 'STANDBY'}
+                  </span>
+                </div>
+                <div className="text-sm font-semibold text-[#F8FAFC]">
+                  {laptopConnected ? 'Laptop Bridge Live' : phoneConnected ? 'Termux Bridge Live' : 'Local Control Ready'}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSubTab('bridge')}
+                  className="text-[11px] text-[#00F0FF] hover:underline cursor-pointer"
+                >
+                  Configure WebSocket Bridge ({bridgeUrl}) →
+                </button>
+              </div>
+            </div>
+
+            {permActionMsg && (
+              <div className="px-4 py-2.5 rounded-xl bg-[#00F0FF]/10 border border-[#00F0FF]/35 text-xs font-mono text-[#00F0FF]">
+                {permActionMsg}
+              </div>
+            )}
+
+            {/* Available Native Phone Actions + Settings Launchers */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+              <section className="lg:col-span-7 cyber-panel rounded-2xl p-4 space-y-4">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-[#F8FAFC] flex items-center gap-2">
+                    <Smartphone className="w-4 h-4 text-[#00F0FF]" />
+                    <span>Available Phone Actions &amp; App Launchers</span>
+                  </h2>
+                  <span className="text-[11px] font-mono text-[#94A3B8]">Permitted Intents Only</span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {[
+                    { id: 'youtube', label: 'YouTube' },
+                    { id: 'whatsapp', label: 'WhatsApp' },
+                    { id: 'gallery', label: 'Gallery / Photos' },
+                    { id: 'camera', label: 'Camera' },
+                    { id: 'chrome', label: 'Chrome Browser' },
+                    { id: 'gmail', label: 'Gmail' },
+                    { id: 'maps', label: 'Google Maps' },
+                    { id: 'settings', label: 'Android Settings' },
+                  ].map((app) => (
+                    <button
+                      key={app.id}
+                      type="button"
+                      onClick={() => void handleLaunchAndroidApp(app.id)}
+                      className="px-3 py-2.5 rounded-xl bg-[#05050A]/85 border border-white/[0.08] hover:border-[#00F0FF]/45 text-left transition-colors cursor-pointer"
+                    >
+                      <div className="text-xs font-semibold text-[#F8FAFC]">{app.label}</div>
+                      <div className="text-[10px] font-mono text-[#00F0FF] mt-0.5">Launch App</div>
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={customPackage}
+                    onChange={(e) => setCustomPackage(e.target.value)}
+                    placeholder="Launch installed Android package (e.g. com.spotify.music)..."
+                    className="flex-1 bg-[#05050A] border border-white/[0.08] rounded-xl px-3 py-2 text-xs font-mono text-[#F8FAFC] focus:outline-none focus:border-[#00F0FF]"
+                  />
+                  <button
+                    type="button"
+                    disabled={!customPackage.trim()}
+                    onClick={() => void handleLaunchAndroidApp(customPackage.trim())}
+                    className="px-3.5 py-2 rounded-xl bg-[#00F0FF] disabled:opacity-40 text-[#05050A] text-xs font-semibold cursor-pointer"
+                  >
+                    Open Package
+                  </button>
+                </div>
+
+                <div className="pt-2 border-t border-white/[0.06] space-y-2">
+                  <div className="text-[11px] font-medium text-[#94A3B8]">
+                    Open Supported Android System Settings
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {(
+                      [
+                        { id: 'wifi', label: 'Wi-Fi Settings' },
+                        { id: 'bluetooth', label: 'Bluetooth' },
+                        { id: 'display', label: 'Display' },
+                        { id: 'sound', label: 'Sound' },
+                        { id: 'accessibility', label: 'Accessibility Helper' },
+                        { id: 'notification_listener', label: 'Notification Access' },
+                        { id: 'app_details', label: 'FURQUAN App Info' },
+                      ] as const
+                    ).map((sec) => (
+                      <button
+                        key={sec.id}
+                        type="button"
+                        onClick={() => void handleOpenAndroidSettings(sec.id)}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#05050A] border border-white/[0.08] hover:border-[#00FF88]/45 text-xs text-[#CBD5E1] cursor-pointer"
+                      >
+                        {sec.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </section>
+
+              {/* Recent Actions & Activity History */}
+              <section className="lg:col-span-5 cyber-panel rounded-2xl p-4 space-y-3">
+                <div className="flex items-center justify-between">
+                  <h2 className="text-sm font-semibold text-[#F8FAFC]">Recent Actions &amp; Audit History</h2>
+                  <span className="text-[11px] font-mono text-[#94A3B8]">
+                    {phoneHistory.length + auditLogs.length} events
+                  </span>
+                </div>
+
+                <div className="space-y-2 max-h-[340px] overflow-y-auto">
+                  {phoneHistory.map((item) => (
+                    <div
+                      key={item.id}
+                      className="p-2.5 rounded-xl bg-[#05050A]/80 border border-white/[0.07] flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium text-[#F8FAFC] truncate">{item.action}</div>
+                        <div className="text-[10px] font-mono text-[#94A3B8]">via {item.via}</div>
+                      </div>
+                      <span className="text-[10px] font-mono text-[#00F0FF] shrink-0">{item.timestamp}</span>
+                    </div>
+                  ))}
+
+                  {auditLogs.slice(0, 10).map((log) => (
+                    <div
+                      key={log.id}
+                      className="p-2.5 rounded-xl bg-[#05050A]/65 border border-white/[0.06] flex items-center justify-between gap-2 text-xs"
+                    >
+                      <div className="min-w-0">
+                        <div className="font-medium text-[#CBD5E1] truncate">
+                          {log.actionType}: {log.target}
+                        </div>
+                        <div className="text-[10px] text-[#94A3B8] truncate">{log.detail}</div>
+                      </div>
+                      <span
+                        className={`text-[10px] font-mono uppercase shrink-0 ${
+                          log.decision === 'approved'
+                            ? 'text-[#00FF88]'
+                            : log.decision === 'kill_switch'
+                              ? 'text-[#FF2A5F]'
+                              : 'text-[#FFB800]'
+                        }`}
+                      >
+                        {log.decision}
+                      </span>
+                    </div>
+                  ))}
+
+                  {phoneHistory.length === 0 && auditLogs.length === 0 && (
+                    <p className="text-xs text-[#64748B] py-6 text-center">
+                      No recent phone actions yet. Launch an app, capture vision, or trigger a permission check above.
+                    </p>
+                  )}
+                </div>
+              </section>
+            </div>
+          </div>
+        )}
+
         {subTab === 'comms' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {/* Autonomous Phone Dialer & Contacts */}
@@ -404,10 +782,10 @@ export const DeviceRemote: React.FC = () => {
               <div className="flex items-center justify-between">
                 <h2 className="text-sm font-semibold text-[#F8FAFC] flex items-center gap-2">
                   <Phone className="w-4 h-4 text-[#00F0FF]" />
-                  <span>Autonomous Phone Calls</span>
+                  <span>Phone Dialer &amp; Quick Contacts</span>
                 </h2>
                 <span className="text-xs text-[#94A3B8]">
-                  {phoneConnected ? 'Android Bridge Live' : 'Local Dial Intent'}
+                  {phoneConnected ? 'Android Bridge Live' : 'Standard Dial Intent'}
                 </span>
               </div>
 
@@ -415,7 +793,7 @@ export const DeviceRemote: React.FC = () => {
                 <div className="p-3.5 rounded-xl bg-[#00FF88]/10 border border-[#00FF88]/35 flex items-center justify-between gap-3">
                   <div>
                     <div className="text-sm font-semibold text-[#F8FAFC]">{activeCall.name}</div>
-                    <div className="text-xs font-mono text-[#00FF88]">{activeCall.phone} · Active Call</div>
+                    <div className="text-xs font-mono text-[#00FF88]">{activeCall.phone} · Call Dispatched</div>
                   </div>
                   <div className="flex items-center gap-2">
                     <button
@@ -437,7 +815,7 @@ export const DeviceRemote: React.FC = () => {
                       }}
                       className="px-3 py-1.5 rounded-lg bg-[#FF2A5F] text-white text-xs font-semibold cursor-pointer"
                     >
-                      Hang Up
+                      Close
                     </button>
                   </div>
                 </div>
@@ -491,7 +869,7 @@ export const DeviceRemote: React.FC = () => {
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="text-sm font-semibold text-[#F8FAFC] flex items-center gap-2">
                     <MessageSquare className="w-4 h-4 text-[#00F0FF]" />
-                    <span>SMS &amp; WhatsApp Automation</span>
+                    <span>SMS &amp; WhatsApp Draft / Dispatch</span>
                   </h2>
                   <div className="flex items-center gap-1.5 text-xs">
                     <select
@@ -548,7 +926,7 @@ export const DeviceRemote: React.FC = () => {
                 <div className="flex items-center justify-between">
                   <h2 className="text-sm font-semibold text-[#F8FAFC] flex items-center gap-2">
                     <Bell className="w-4 h-4 text-[#C084FC]" />
-                    <span>Notification Reader &amp; 1-Click AI Reply</span>
+                    <span>Notification Inbox &amp; 1-Click AI Reply</span>
                   </h2>
                   <span className="text-xs font-mono text-[#94A3B8] tabular-nums">
                     {notifications.filter((n) => !n.read).length} unread
@@ -603,21 +981,29 @@ export const DeviceRemote: React.FC = () => {
 
         {subTab === 'vision' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            {/* Live Screen Vision (OCR + AI Eyes) */}
+            {/* Live Screen Vision (OCR + Camera + AI Eyes) */}
             <section className="cyber-panel rounded-2xl p-4 space-y-3.5">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-[#F8FAFC] flex items-center gap-2">
                   <Eye className="w-4 h-4 text-[#00F0FF]" />
-                  <span>Live Screen Vision (OCR + AI Eyes)</span>
+                  <span>Live Vision (Screen, Camera &amp; OCR)</span>
                 </h2>
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => void handleCameraSnapshot()}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#00FF88]/12 border border-[#00FF88]/35 text-[#00FF88] text-xs font-medium cursor-pointer"
+                  >
+                    <Camera className="w-3.5 h-3.5" />
+                    <span>Camera</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => void handleCaptureScreen()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#00F0FF]/12 border border-[#00F0FF]/35 text-[#00F0FF] text-xs font-medium cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#00F0FF]/12 border border-[#00F0FF]/35 text-[#00F0FF] text-xs font-medium cursor-pointer"
                   >
-                    <Camera className="w-3.5 h-3.5" />
-                    <span>Capture Screen</span>
+                    <Eye className="w-3.5 h-3.5" />
+                    <span>Screen</span>
                   </button>
                   <button
                     type="button"
@@ -641,14 +1027,14 @@ export const DeviceRemote: React.FC = () => {
                 {visionImage ? (
                   <img
                     src={visionImage}
-                    alt="Captured screen for Vision OCR"
+                    alt="Captured screen or camera photo for Vision OCR"
                     className="w-full h-full object-contain"
                   />
                 ) : (
                   <div className="text-center px-6">
                     <Eye className="w-7 h-7 text-[#64748B] mx-auto mb-2" />
                     <p className="text-xs text-[#94A3B8]">
-                      Capture your desktop/browser screen or upload a phone screenshot to extract text and UI guidance.
+                      Snap with Camera, capture browser screen, or upload a screenshot to extract text and UI guidance.
                     </p>
                   </div>
                 )}
@@ -681,7 +1067,18 @@ export const DeviceRemote: React.FC = () => {
             {/* System Controls & Universal Clipboard */}
             <div className="space-y-5">
               <section className="cyber-panel rounded-2xl p-4 space-y-4">
-                <h2 className="text-sm font-semibold text-[#F8FAFC]">System Controls &amp; Quick Toggles</h2>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="text-sm font-semibold text-[#F8FAFC]">System Controls &amp; Quick Toggles</h2>
+                  <span
+                    className={`text-[10px] font-mono px-2 py-0.5 rounded border ${
+                      isAnyBridgeConnected
+                        ? 'bg-[#00FF88]/12 border-[#00FF88]/40 text-[#00FF88]'
+                        : 'bg-white/[0.04] border-white/[0.1] text-[#94A3B8]'
+                    }`}
+                  >
+                    {isAnyBridgeConnected ? 'Companion Bridge Live' : 'Local UI State (Connect Bridge for OS)'}
+                  </span>
+                </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
                   {(
@@ -789,12 +1186,12 @@ export const DeviceRemote: React.FC = () => {
 
         {subTab === 'permissions' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-            {/* Live Runtime Permission Inspector */}
+            {/* Live Runtime Permission Inspector + Actions */}
             <section className="cyber-panel rounded-2xl p-4 space-y-4">
               <div className="flex items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-[#F8FAFC] flex items-center gap-2">
                   <ShieldCheck className="w-4 h-4 text-[#00FF88]" />
-                  <span>Live Runtime Permission Status</span>
+                  <span>Runtime Permissions &amp; Why Required</span>
                 </h2>
                 <button
                   type="button"
@@ -808,49 +1205,97 @@ export const DeviceRemote: React.FC = () => {
 
               <div className="divide-y divide-white/[0.06]">
                 {permRows.map((row) => (
-                  <div key={row.name} className="py-2.5 flex items-center justify-between gap-3 text-xs">
-                    <span className="text-[#F8FAFC]">{row.label}</span>
-                    <span
-                      className={`font-mono uppercase text-[11px] ${
-                        row.state === 'granted'
-                          ? 'text-[#00FF88]'
-                          : row.state === 'denied'
-                            ? 'text-[#FF2A5F]'
-                            : 'text-[#FFB800]'
-                      }`}
-                    >
-                      {row.state}
-                    </span>
+                  <div key={row.name} className="py-2.5 space-y-0.5 text-xs">
+                    <div className="flex items-center justify-between gap-3">
+                      <span className="font-semibold text-[#F8FAFC]">{row.label}</span>
+                      <span
+                        className={`font-mono uppercase text-[11px] ${
+                          row.state === 'granted'
+                            ? 'text-[#00FF88]'
+                            : row.state === 'denied'
+                              ? 'text-[#FF2A5F]'
+                              : 'text-[#FFB800]'
+                        }`}
+                      >
+                        {row.state}
+                      </span>
+                    </div>
+                    <p className="text-[11px] text-[#94A3B8]">{row.why}</p>
                   </div>
                 ))}
               </div>
 
+              {/* Interactive Permission & Hardware Action Triggers */}
+              <div className="flex flex-wrap gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => void handleTestMicrophone()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#00F0FF]/12 border border-[#00F0FF]/35 text-[#00F0FF] text-xs font-medium cursor-pointer"
+                >
+                  <Mic className="w-3.5 h-3.5" />
+                  <span>Verify Mic</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleCameraSnapshot()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#00F0FF]/12 border border-[#00F0FF]/35 text-[#00F0FF] text-xs font-medium cursor-pointer"
+                >
+                  <Camera className="w-3.5 h-3.5" />
+                  <span>Snap Camera</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleRequestNotificationTest()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-[#00FF88]/12 border border-[#00FF88]/35 text-[#00FF88] text-xs font-medium cursor-pointer"
+                >
+                  <Bell className="w-3.5 h-3.5" />
+                  <span>Test Notification</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => localDocPickerRef.current?.click()}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.05] border border-white/[0.1] text-[#CBD5E1] text-xs font-medium cursor-pointer"
+                >
+                  <FolderOpen className="w-3.5 h-3.5 text-[#00F0FF]" />
+                  <span>Pick Documents</span>
+                </button>
+                <input
+                  ref={localDocPickerRef}
+                  type="file"
+                  multiple
+                  onChange={handlePickLocalDocuments}
+                  className="hidden"
+                />
+              </div>
+
+              {permActionMsg && (
+                <p className="text-[11px] font-mono text-[#00FF88] bg-[#00FF88]/8 border border-[#00FF88]/30 rounded-lg px-3 py-2">
+                  {permActionMsg}
+                </p>
+              )}
+
               <div className="p-3.5 rounded-xl bg-[#05050A]/80 border border-white/[0.08] space-y-1.5 text-xs text-[#94A3B8]">
-                <div className="font-semibold text-[#F8FAFC]">Android 16 Security &amp; Privacy Boundaries</div>
+                <div className="font-semibold text-[#F8FAFC]">
+                  Accessibility Service &amp; Android 16 Security Disclosure
+                </div>
                 <p className="leading-relaxed">
-                  FURQUAN AI only uses explicitly authorized Capacitor/Web APIs (Share Sheet, Dial/SMS intents, Clipboard, Microphone, Camera, Notifications). Android 16 intentionally blocks unprivileged apps from silently reading other apps&apos; private messages, toggling system radios without OS prompts, or executing background shell commands unless you explicitly run the local Companion Bridge.
+                  FURQUAN AI does not include background keylogging or hidden accessibility spying. Standard Capacitor &amp; Web APIs handle Share Sheet, Dial/SMS links, Camera, Microphone, Document Picker, and Notifications. Cross-app automation requires an explicit user-run Companion Bridge.
                 </p>
               </div>
             </section>
 
-            {/* Device Hardware Diagnostics & Native Share Sheet */}
+            {/* Device Hardware Diagnostics + Android App Launchers + Share Sheet */}
             <div className="space-y-5">
               <section className="cyber-panel rounded-2xl p-4 space-y-3">
                 <h2 className="text-sm font-semibold text-[#F8FAFC] flex items-center gap-2">
                   <Cpu className="w-4 h-4 text-[#00F0FF]" />
-                  <span>Device Hardware &amp; Runtime Info</span>
+                  <span>Device Hardware &amp; Android Deep-Link Helpers</span>
                 </h2>
                 <div className="grid grid-cols-2 gap-2.5 text-xs">
                   <div className="p-3 rounded-xl bg-[#05050A]/80 border border-white/[0.06]">
-                    <div className="text-[#94A3B8] text-[11px]">CPU Cores</div>
+                    <div className="text-[#94A3B8] text-[11px]">CPU Threads</div>
                     <div className="font-mono text-[#F8FAFC] font-semibold mt-0.5">
                       {typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 'N/A' : 'N/A'} threads
-                    </div>
-                  </div>
-                  <div className="p-3 rounded-xl bg-[#05050A]/80 border border-white/[0.06]">
-                    <div className="text-[#94A3B8] text-[11px]">Viewport / Screen</div>
-                    <div className="font-mono text-[#F8FAFC] font-semibold mt-0.5">
-                      {typeof window !== 'undefined' ? `${window.screen.width}×${window.screen.height}` : 'N/A'}
                     </div>
                   </div>
                   <div className="p-3 rounded-xl bg-[#05050A]/80 border border-white/[0.06]">
@@ -861,11 +1306,43 @@ export const DeviceRemote: React.FC = () => {
                         : 'Browser / WebView'}
                     </div>
                   </div>
-                  <div className="p-3 rounded-xl bg-[#05050A]/80 border border-white/[0.06]">
-                    <div className="text-[#94A3B8] text-[11px]">Locale</div>
-                    <div className="font-mono text-[#F8FAFC] font-semibold mt-0.5">
-                      {typeof navigator !== 'undefined' ? navigator.language : 'en-IN'}
-                    </div>
+                </div>
+
+                <div className="pt-1 space-y-1.5">
+                  <div className="text-[11px] font-medium text-[#94A3B8]">
+                    OS-Safe Android / Web App Launchers (User Initiated)
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <a
+                      href="tel:"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#05050A] border border-white/[0.1] hover:border-[#00F0FF]/45 text-xs text-[#CBD5E1]"
+                    >
+                      <Phone className="w-3 h-3 text-[#00FF88]" />
+                      <span>Open Dialer</span>
+                    </a>
+                    <a
+                      href="sms:"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#05050A] border border-white/[0.1] hover:border-[#00F0FF]/45 text-xs text-[#CBD5E1]"
+                    >
+                      <MessageSquare className="w-3 h-3 text-[#00F0FF]" />
+                      <span>Open Messages</span>
+                    </a>
+                    <a
+                      href="https://wa.me/"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#05050A] border border-white/[0.1] hover:border-[#00F0FF]/45 text-xs text-[#CBD5E1]"
+                    >
+                      <ExternalLink className="w-3 h-3 text-[#00FF88]" />
+                      <span>WhatsApp</span>
+                    </a>
+                    <a
+                      href="mailto:"
+                      className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#05050A] border border-white/[0.1] hover:border-[#00F0FF]/45 text-xs text-[#CBD5E1]"
+                    >
+                      <ExternalLink className="w-3 h-3 text-[#C084FC]" />
+                      <span>Email App</span>
+                    </a>
                   </div>
                 </div>
               </section>
@@ -876,7 +1353,7 @@ export const DeviceRemote: React.FC = () => {
                   <span>Native Android / Web Share Sheet</span>
                 </h2>
                 <p className="text-xs text-[#94A3B8]">
-                  Hand off notes, links, or drafted replies to WhatsApp, Telegram, Gmail, or any installed Android app with explicit user confirmation.
+                  Hand off notes, links, or drafted replies to WhatsApp, Telegram, Gmail, or any installed Android app with explicit confirmation.
                 </p>
                 <div className="flex items-center gap-2">
                   <input
@@ -953,23 +1430,32 @@ export const DeviceRemote: React.FC = () => {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <h2 className="text-sm font-semibold text-[#F8FAFC] flex items-center gap-2">
                   <FolderOpen className="w-4 h-4 text-[#00F0FF]" />
-                  <span>Remote File Explorer</span>
+                  <span>Remote &amp; Picked File Explorer</span>
                 </h2>
-                <div className="flex items-center gap-1 bg-[#05050A] p-1 rounded-lg border border-white/[0.08]">
-                  {(['all', 'laptop', 'phone'] as const).map((d) => (
-                    <button
-                      key={d}
-                      type="button"
-                      onClick={() => setFileDeviceFilter(d)}
-                      className={`px-2.5 py-1 rounded-md text-xs capitalize cursor-pointer ${
-                        fileDeviceFilter === d
-                          ? 'bg-[#00F0FF]/15 text-[#00F0FF]'
-                          : 'text-[#94A3B8] hover:text-[#F8FAFC]'
-                      }`}
-                    >
-                      {d}
-                    </button>
-                  ))}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => localDocPickerRef.current?.click()}
+                    className="px-2.5 py-1 rounded-lg bg-[#00F0FF]/12 border border-[#00F0FF]/35 text-[#00F0FF] text-xs font-medium cursor-pointer"
+                  >
+                    + Pick File
+                  </button>
+                  <div className="flex items-center gap-1 bg-[#05050A] p-1 rounded-lg border border-white/[0.08]">
+                    {(['all', 'laptop', 'phone'] as const).map((d) => (
+                      <button
+                        key={d}
+                        type="button"
+                        onClick={() => setFileDeviceFilter(d)}
+                        className={`px-2.5 py-1 rounded-md text-xs capitalize cursor-pointer ${
+                          fileDeviceFilter === d
+                            ? 'bg-[#00F0FF]/15 text-[#00F0FF]'
+                            : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+                        }`}
+                      >
+                        {d}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               </div>
 

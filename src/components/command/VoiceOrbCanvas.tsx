@@ -183,11 +183,26 @@ export const VoiceOrbCanvas: React.FC<VoiceOrbCanvasProps> = ({
       ctx.fill();
 
       t += prefersReducedMotion ? 0.004 : 0.018;
-      rafId = window.requestAnimationFrame(render);
+      if (!document.hidden) {
+        rafId = window.requestAnimationFrame(render);
+      }
     };
 
-    rafId = window.requestAnimationFrame(render);
-    return () => window.cancelAnimationFrame(rafId);
+    const handleVisibility = () => {
+      if (!document.hidden) {
+        window.cancelAnimationFrame(rafId);
+        rafId = window.requestAnimationFrame(render);
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibility);
+    if (!document.hidden) {
+      rafId = window.requestAnimationFrame(render);
+    }
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.cancelAnimationFrame(rafId);
+    };
   }, []);
 
   const paletteMeta = STATE_PALETTES[state];

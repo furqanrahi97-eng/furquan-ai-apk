@@ -52,12 +52,32 @@ export const TopHeader: React.FC = () => {
     syncCloudNow,
   } = useOSStore();
 
+  const freeAiMode = useOSStore((s) => s.freeAiMode);
+  const providers = useOSStore((s) => s.providers);
   const isOnline = useOnlineStatus();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [modelOpen, setModelOpen] = useState(false);
   const [showIOSGuide, setShowIOSGuide] = useState(false);
 
-  const currentModel = MODEL_OPTIONS.find((m) => m.id === selectedModel) ?? MODEL_OPTIONS[0];
+  const dynamicModels = [
+    ...MODEL_OPTIONS,
+    ...(providers.find((p) => p.id === 'groq')?.hasLocalCredential
+      ? [{ id: 'groq:llama-3.3-70b-versatile', label: 'Groq Llama 3.3 70B', sub: 'Free-tier developer quota · Fast LPU' }]
+      : []),
+    ...(providers.find((p) => p.id === 'openrouter')?.hasLocalCredential
+      ? [{ id: 'openrouter:meta-llama/llama-3.3-70b-instruct:free', label: 'OpenRouter Llama 3.3 :free', sub: 'Community free route (rate-limited)' }]
+      : []),
+    ...(providers.find((p) => p.id === 'custom-openai')?.hasLocalCredential
+      ? [{ id: 'custom-openai:custom', label: 'Custom OpenAI Endpoint', sub: 'HTTPS proxy endpoint' }]
+      : []),
+    ...(!freeAiMode && providers.find((p) => p.id === 'openai')?.hasLocalCredential
+      ? [{ id: 'openai:gpt-4o', label: 'OpenAI GPT-4o', sub: 'Paid API key active' }]
+      : []),
+  ];
+
+  const currentModel =
+    dynamicModels.find((m) => m.id === selectedModel) ??
+    ({ id: selectedModel, label: selectedModel, sub: 'Custom Marketplace Model' });
 
   return (
     <>
@@ -66,7 +86,7 @@ export const TopHeader: React.FC = () => {
         <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
-            onClick={() => setActiveTab('command')}
+            onClick={() => setActiveTab('home')}
             className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF] rounded-lg cursor-pointer"
           >
             <span className="w-8 h-8 rounded-lg bg-[#05050A] border border-[#00F0FF]/45 flex items-center justify-center shadow-[0_0_16px_rgba(0,240,255,0.22)]">
@@ -202,18 +222,21 @@ export const TopHeader: React.FC = () => {
               onClick={() => setModelOpen((o) => !o)}
               className="hidden md:flex items-center gap-2 px-3 h-9 rounded-lg bg-[#0D1117] border border-white/[0.08] hover:border-[#00F0FF]/45 text-xs font-medium text-[#F8FAFC] transition-colors whitespace-nowrap cursor-pointer"
             >
-              <span className="max-w-[124px] truncate">{currentModel.label}</span>
+              <span className="max-w-[132px] truncate">{currentModel.label}</span>
               <ChevronDown className="w-3.5 h-3.5 text-[#94A3B8]" />
             </button>
 
             {modelOpen && (
               <>
                 <div className="fixed inset-0 z-40" onClick={() => setModelOpen(false)} />
-                <div className="absolute right-0 mt-2 w-64 rounded-xl cyber-glass shadow-2xl p-1.5 z-50">
-                  <div className="px-2.5 py-1.5 text-[11px] font-medium text-[#94A3B8] border-b border-white/[0.06] mb-1">
-                    Active Routing Profile
+                <div className="absolute right-0 mt-2 w-72 rounded-xl cyber-glass shadow-2xl p-1.5 z-50">
+                  <div className="px-2.5 py-1.5 flex items-center justify-between text-[11px] font-medium text-[#94A3B8] border-b border-white/[0.06] mb-1">
+                    <span>Active Model</span>
+                    <span className={freeAiMode ? 'text-[#00FF88] font-mono' : 'text-[#FFB800] font-mono'}>
+                      {freeAiMode ? 'FREE AI ON' : 'ALL MODELS'}
+                    </span>
                   </div>
-                  {MODEL_OPTIONS.map((opt) => (
+                  {dynamicModels.map((opt) => (
                     <button
                       key={opt.id}
                       type="button"
@@ -231,6 +254,16 @@ export const TopHeader: React.FC = () => {
                       <div className="text-[11px] text-[#94A3B8]">{opt.sub}</div>
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveTab('api');
+                      setModelOpen(false);
+                    }}
+                    className="w-full mt-1 pt-1.5 border-t border-white/[0.06] text-left px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-[#00F0FF] hover:bg-[#00F0FF]/10 cursor-pointer"
+                  >
+                    Open AI Model Marketplace &amp; Keys →
+                  </button>
                 </div>
               </>
             )}

@@ -93,20 +93,15 @@ jobs:
           fi
           npx cap sync android
 
+          # Copy native Kotlin Capacitor plugin (FurquanControlPlugin, Accessibility & Notification services)
+          node scripts/wire-android-native.mjs
+
           # Set versionCode and versionName cleanly in android/app/build.gradle
           APP_GRADLE="android/app/build.gradle"
           if [ -f "$APP_GRADLE" ]; then
             sed -i -E "s/versionCode [0-9]+/versionCode ${VERSION_CODE}/g" "$APP_GRADLE"
             sed -i -E "s/versionName \"[^\"]+\"/versionName \"${APP_VERSION}\"/g" "$APP_GRADLE"
             grep -E "applicationId|versionCode|versionName" "$APP_GRADLE"
-          fi
-
-          # Add microphone & camera permissions for Voice Orb & Screen Vision
-          MANIFEST="android/app/src/main/AndroidManifest.xml"
-          if [ -f "$MANIFEST" ]; then
-            if ! grep -q "android.permission.RECORD_AUDIO" "$MANIFEST"; then
-              sed -i '/android.permission.INTERNET/a\    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.CAMERA" />' "$MANIFEST"
-            fi
           fi
 
           # Apply FURQUAN AI launcher icons to density-specific mipmap folders only
