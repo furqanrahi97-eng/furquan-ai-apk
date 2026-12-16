@@ -119,3 +119,11 @@ Also verify **Settings → Actions → General → Workflow permissions** is set
 - [Changelog](./CHANGELOG.md)
 - [Release Notes](./RELEASE_NOTES.md)
 - [Contributing Guidelines](./CONTRIBUTING.md)
+
+
+## Download Latest APK
+
+- **[Download Latest APK](https://github.com/furqanrahi97-eng/furquan-ai-apk/releases/latest)**
+- [View all versions and release notes](https://github.com/furqanrahi97-eng/furquan-ai-apk/releases)
+
+The APK download appears after the GitHub Actions Android build succeeds and publishes a release. For reliable in-place app updates, configure the same persistent Android release keystore for every release build.

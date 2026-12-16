@@ -22,6 +22,7 @@ import { optimizePortraitFile } from '../../services/imageUtils';
 import { apiClient, getSavedApiBaseUrl, setSavedApiBaseUrl } from '../../services/apiClient';
 import { vaultDb } from '../../services/vaultDb';
 import type { PersonaId } from '../../types/os';
+import { UpdateManager } from './UpdateManager';
 
 type SettingsTab = 'identity' | 'ai' | 'audit' | 'privacy' | 'about';
 
@@ -668,6 +669,8 @@ export const SettingsModal: React.FC = () => {
                   Personal AI Assistant Workspace for Web, PWA, and Android 16 (Capacitor APK).
                 </p>
               </div>
+
+              <UpdateManager />
 
               <div className="p-4 rounded-xl bg-[#05050A]/75 border border-white/[0.08] space-y-2">
                 <div className="font-semibold text-[#F8FAFC]">Honest AI Provider &amp; Platform Disclosures</div>
