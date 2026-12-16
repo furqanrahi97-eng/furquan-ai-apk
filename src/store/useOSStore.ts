@@ -291,7 +291,7 @@ toggleBtn.addEventListener("click", () => {
 });
 
 function renderTasks() {
-  listEl.innerHTML = "";
+  listEl.replaceChildren();
   tasks.forEach((task) => {
     const li = document.createElement("li");
     li.className = "task-item" + (task.done ? " done" : "");
