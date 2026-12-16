@@ -1,4 +1,4 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Bell,
   Bluetooth,
@@ -6,6 +6,7 @@ import {
   Check,
   ClipboardCopy,
   Copy,
+  Cpu,
   Download,
   Eye,
   FileCode,
@@ -19,7 +20,10 @@ import {
   Phone,
   PhoneCall,
   Plug,
+  RefreshCw,
   Send,
+  Share2,
+  ShieldCheck,
   Smartphone,
   Sparkles,
   Sun,
@@ -38,7 +42,13 @@ import {
   LAPTOP_PYTHON_BRIDGE_SCRIPT,
 } from '../../services/bridgeScripts';
 
-type RemoteSubTab = 'comms' | 'vision' | 'files' | 'bridge';
+type RemoteSubTab = 'comms' | 'vision' | 'permissions' | 'files' | 'bridge';
+
+interface PermissionRow {
+  name: string;
+  label: string;
+  state: string;
+}
 
 export const DeviceRemote: React.FC = () => {
   const {
@@ -90,6 +100,56 @@ export const DeviceRemote: React.FC = () => {
   const [bridgeStatusMsg, setBridgeStatusMsg] = useState('');
   const [selectedScript, setSelectedScript] = useState<'node' | 'python' | 'android'>('node');
   const [copiedScript, setCopiedScript] = useState(false);
+
+  // Android / Web Permissions & Hardware Inspector state
+  const [permRows, setPermRows] = useState<PermissionRow[]>([]);
+  const [shareText, setShareText] = useState('Shared from FURQUAN AI Assistant');
+  const [shareStatus, setShareStatus] = useState('');
+
+  const inspectPermissions = async () => {
+    const checks: Array<{ name: PermissionName; label: string }> = [
+      { name: 'microphone' as PermissionName, label: 'Microphone (Voice & Wake-Word)' },
+      { name: 'camera' as PermissionName, label: 'Camera (Vision & Photo)' },
+      { name: 'notifications' as PermissionName, label: 'System Notifications' },
+      { name: 'clipboard-read' as PermissionName, label: 'Clipboard Read' },
+    ];
+    const results: PermissionRow[] = [];
+    for (const c of checks) {
+      try {
+        if (navigator.permissions?.query) {
+          const st = await navigator.permissions.query({ name: c.name });
+          results.push({ name: c.name, label: c.label, state: st.state });
+        } else {
+          results.push({ name: c.name, label: c.label, state: 'browser-managed' });
+        }
+      } catch {
+        results.push({ name: c.name, label: c.label, state: 'prompt-on-use' });
+      }
+    }
+    setPermRows(results);
+  };
+
+  useEffect(() => {
+    if (subTab === 'permissions') {
+      void inspectPermissions();
+    }
+  }, [subTab]);
+
+  const handleNativeShare = async () => {
+    if (!shareText.trim()) return;
+    if (typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: 'FURQUAN AI', text: shareText.trim() });
+        setShareStatus('Shared via system share sheet.');
+        addLog('success', 'SHARE', 'Completed native Android/Web share intent.');
+      } catch {
+        setShareStatus('Share cancelled.');
+      }
+    } else {
+      await navigator.clipboard.writeText(shareText.trim()).catch(() => {});
+      setShareStatus('Native share sheet unavailable in this browser — copied to clipboard.');
+    }
+  };
 
   const filteredContacts = contacts.filter(
     (c) =>
@@ -303,17 +363,18 @@ export const DeviceRemote: React.FC = () => {
       {/* Sub-Header & Segmented Tabs */}
       <div className="px-5 py-3.5 border-b border-white/[0.08] flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
-          <h1 className="text-base font-semibold text-[#F8FAFC]">Device Remote &amp; Companion Bridge</h1>
+          <h1 className="text-base font-semibold text-[#F8FAFC]">Device, Android 16 Permissions &amp; Bridge</h1>
           <p className="text-xs text-[#94A3B8]">
-            Control calls, Hindi/Hinglish messaging, live screen OCR, clipboard sync, files, and local bridge scripts.
+            Manage Android/Web permissions, calls, Hindi/Hinglish messaging, screen OCR, files, and local companion bridge.
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-[#05050A] border border-white/[0.08]">
+        <div className="flex items-center gap-1 p-1 rounded-xl bg-[#05050A] border border-white/[0.08] overflow-x-auto">
           {(
             [
               { id: 'comms', label: 'Calls & SMS' },
               { id: 'vision', label: 'Vision & System' },
+              { id: 'permissions', label: 'Permissions & Android' },
               { id: 'files', label: 'Laptop & Files' },
               { id: 'bridge', label: 'Bridge Setup' },
             ] as const
@@ -726,6 +787,119 @@ export const DeviceRemote: React.FC = () => {
           </div>
         )}
 
+        {subTab === 'permissions' && (
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            {/* Live Runtime Permission Inspector */}
+            <section className="cyber-panel rounded-2xl p-4 space-y-4">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-[#F8FAFC] flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-[#00FF88]" />
+                  <span>Live Runtime Permission Status</span>
+                </h2>
+                <button
+                  type="button"
+                  onClick={() => void inspectPermissions()}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] text-xs text-[#CBD5E1] cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>Refresh</span>
+                </button>
+              </div>
+
+              <div className="divide-y divide-white/[0.06]">
+                {permRows.map((row) => (
+                  <div key={row.name} className="py-2.5 flex items-center justify-between gap-3 text-xs">
+                    <span className="text-[#F8FAFC]">{row.label}</span>
+                    <span
+                      className={`font-mono uppercase text-[11px] ${
+                        row.state === 'granted'
+                          ? 'text-[#00FF88]'
+                          : row.state === 'denied'
+                            ? 'text-[#FF2A5F]'
+                            : 'text-[#FFB800]'
+                      }`}
+                    >
+                      {row.state}
+                    </span>
+                  </div>
+                ))}
+              </div>
+
+              <div className="p-3.5 rounded-xl bg-[#05050A]/80 border border-white/[0.08] space-y-1.5 text-xs text-[#94A3B8]">
+                <div className="font-semibold text-[#F8FAFC]">Android 16 Security &amp; Privacy Boundaries</div>
+                <p className="leading-relaxed">
+                  FURQUAN AI only uses explicitly authorized Capacitor/Web APIs (Share Sheet, Dial/SMS intents, Clipboard, Microphone, Camera, Notifications). Android 16 intentionally blocks unprivileged apps from silently reading other apps&apos; private messages, toggling system radios without OS prompts, or executing background shell commands unless you explicitly run the local Companion Bridge.
+                </p>
+              </div>
+            </section>
+
+            {/* Device Hardware Diagnostics & Native Share Sheet */}
+            <div className="space-y-5">
+              <section className="cyber-panel rounded-2xl p-4 space-y-3">
+                <h2 className="text-sm font-semibold text-[#F8FAFC] flex items-center gap-2">
+                  <Cpu className="w-4 h-4 text-[#00F0FF]" />
+                  <span>Device Hardware &amp; Runtime Info</span>
+                </h2>
+                <div className="grid grid-cols-2 gap-2.5 text-xs">
+                  <div className="p-3 rounded-xl bg-[#05050A]/80 border border-white/[0.06]">
+                    <div className="text-[#94A3B8] text-[11px]">CPU Cores</div>
+                    <div className="font-mono text-[#F8FAFC] font-semibold mt-0.5">
+                      {typeof navigator !== 'undefined' ? navigator.hardwareConcurrency || 'N/A' : 'N/A'} threads
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#05050A]/80 border border-white/[0.06]">
+                    <div className="text-[#94A3B8] text-[11px]">Viewport / Screen</div>
+                    <div className="font-mono text-[#F8FAFC] font-semibold mt-0.5">
+                      {typeof window !== 'undefined' ? `${window.screen.width}×${window.screen.height}` : 'N/A'}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#05050A]/80 border border-white/[0.06]">
+                    <div className="text-[#94A3B8] text-[11px]">Display Mode</div>
+                    <div className="font-mono text-[#00F0FF] font-semibold mt-0.5">
+                      {typeof window !== 'undefined' && window.matchMedia?.('(display-mode: standalone)').matches
+                        ? 'Installed App / PWA'
+                        : 'Browser / WebView'}
+                    </div>
+                  </div>
+                  <div className="p-3 rounded-xl bg-[#05050A]/80 border border-white/[0.06]">
+                    <div className="text-[#94A3B8] text-[11px]">Locale</div>
+                    <div className="font-mono text-[#F8FAFC] font-semibold mt-0.5">
+                      {typeof navigator !== 'undefined' ? navigator.language : 'en-IN'}
+                    </div>
+                  </div>
+                </div>
+              </section>
+
+              <section className="cyber-panel rounded-2xl p-4 space-y-3">
+                <h2 className="text-sm font-semibold text-[#F8FAFC] flex items-center gap-2">
+                  <Share2 className="w-4 h-4 text-[#00F0FF]" />
+                  <span>Native Android / Web Share Sheet</span>
+                </h2>
+                <p className="text-xs text-[#94A3B8]">
+                  Hand off notes, links, or drafted replies to WhatsApp, Telegram, Gmail, or any installed Android app with explicit user confirmation.
+                </p>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    value={shareText}
+                    onChange={(e) => setShareText(e.target.value)}
+                    className="flex-1 bg-[#05050A] border border-white/[0.08] rounded-xl px-3 py-2 text-xs text-[#F8FAFC] focus:outline-none focus:border-[#00F0FF]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleNativeShare()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#00F0FF] text-[#05050A] text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>Share</span>
+                  </button>
+                </div>
+                {shareStatus && <p className="text-[11px] font-mono text-[#00FF88]">{shareStatus}</p>}
+              </section>
+            </div>
+          </div>
+        )}
+
         {subTab === 'files' && (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
             {/* Laptop Automation Terminal */}
@@ -855,7 +1029,7 @@ export const DeviceRemote: React.FC = () => {
                     <span>Live Companion Bridge Connector</span>
                   </h2>
                   <p className="text-xs text-[#94A3B8] mt-0.5">
-                    Connect AetherOS directly to your local Laptop Node/Python bridge or Android Termux bridge over WebSockets.
+                    Connect FURQUAN AI directly to your local Laptop Node/Python bridge or Android Termux bridge over WebSockets.
                   </p>
                 </div>
 

@@ -1,10 +1,13 @@
-import { useEffect } from 'react';
+import { lazy, Suspense, useEffect } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { WifiOff } from 'lucide-react';
+import { Loader2, WifiOff } from 'lucide-react';
+import { onAuthStateChanged } from 'firebase/auth';
+import { auth } from './firebase';
 import { useOSStore } from './store/useOSStore';
 import { useOnlineStatus } from './hooks/usePWA';
 import { useWakeWordListener } from './hooks/useWakeWord';
 import { bridgeClient } from './services/bridgeClient';
+import { ErrorBoundary } from './components/layout/ErrorBoundary';
 import { TopHeader } from './components/layout/TopHeader';
 import { LeftSidebar } from './components/layout/LeftSidebar';
 import { RightActivityDrawer } from './components/layout/RightActivityDrawer';
@@ -12,11 +15,26 @@ import { SettingsModal } from './components/layout/SettingsModal';
 import { StartupSplash } from './components/layout/StartupSplash';
 import { CommandPalette } from './components/layout/CommandPalette';
 import { CommandHub } from './components/command/CommandHub';
-import { DeviceRemote } from './components/device/DeviceRemote';
-import { DevStudio } from './components/studio/DevStudio';
-import { AgentSwarm } from './components/swarm/AgentSwarm';
-import { MemoryVault } from './components/memory/MemoryVault';
-import { ApiHub } from './components/api/ApiHub';
+
+// Lazy-load secondary workspaces to keep initial bundle snappy on Android WebView & mobile
+const DeviceRemote = lazy(() =>
+  import('./components/device/DeviceRemote').then((m) => ({ default: m.DeviceRemote }))
+);
+const DevStudio = lazy(() =>
+  import('./components/studio/DevStudio').then((m) => ({ default: m.DevStudio }))
+);
+const AgentSwarm = lazy(() =>
+  import('./components/swarm/AgentSwarm').then((m) => ({ default: m.AgentSwarm }))
+);
+const ContentStudio = lazy(() =>
+  import('./components/content/ContentStudio').then((m) => ({ default: m.ContentStudio }))
+);
+const MemoryVault = lazy(() =>
+  import('./components/memory/MemoryVault').then((m) => ({ default: m.MemoryVault }))
+);
+const ApiHub = lazy(() =>
+  import('./components/api/ApiHub').then((m) => ({ default: m.ApiHub }))
+);
 
 interface BatteryManagerLike {
   level: number;
@@ -25,10 +43,18 @@ interface BatteryManagerLike {
   removeEventListener: (type: string, listener: () => void) => void;
 }
 
+const WorkspaceFallback = () => (
+  <div className="h-full w-full flex items-center justify-center text-xs text-[#94A3B8] gap-2">
+    <Loader2 className="w-4 h-4 text-[#00F0FF] animate-spin" />
+    <span>Loading workspace...</span>
+  </div>
+);
+
 export default function App() {
   const activeTab = useOSStore((s) => s.activeTab);
   const showSplash = useOSStore((s) => s.showSplash);
   const hydrateFromVault = useOSStore((s) => s.hydrateFromVault);
+  const setCloudAuthState = useOSStore((s) => s.setCloudAuthState);
   const setBatteryInfo = useOSStore((s) => s.setBatteryInfo);
   const setBridgeConnection = useOSStore((s) => s.setBridgeConnection);
   const addLog = useOSStore((s) => s.addLog);
@@ -37,6 +63,24 @@ export default function App() {
 
   useEffect(() => {
     void hydrateFromVault();
+
+    // Firebase Auth state listener — gates all Firestore reads/writes until authReady
+    const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
+      if (fbUser) {
+        setCloudAuthState(
+          {
+            uid: fbUser.uid,
+            displayName: fbUser.displayName ?? 'Furquan Rahi',
+            email: fbUser.email ?? '',
+            photoURL: fbUser.photoURL ?? '',
+            emailVerified: fbUser.emailVerified,
+          },
+          true
+        );
+      } else {
+        setCloudAuthState(null, true);
+      }
+    });
 
     // Real Browser Battery API telemetry (when supported by Chromium / Android)
     const nav = navigator as Navigator & { getBattery?: () => Promise<BatteryManagerLike> };
@@ -59,7 +103,7 @@ export default function App() {
     }
 
     // Companion Bridge WebSocket event stream
-    const unsub = bridgeClient.subscribe((evt) => {
+    const unsubBridge = bridgeClient.subscribe((evt) => {
       if (evt.type === 'message' && evt.payload) {
         if (evt.payload.device === 'phone') setBridgeConnection('phone', true);
         if (evt.payload.device === 'laptop') setBridgeConnection('laptop', true);
@@ -73,67 +117,73 @@ export default function App() {
     });
 
     return () => {
-      unsub();
+      unsubAuth();
+      unsubBridge();
       if (batteryRef) {
         batteryRef.removeEventListener('levelchange', syncBattery);
         batteryRef.removeEventListener('chargingchange', syncBattery);
       }
     };
-  }, [hydrateFromVault, setBatteryInfo, setBridgeConnection, addLog]);
+  }, [hydrateFromVault, setCloudAuthState, setBatteryInfo, setBridgeConnection, addLog]);
 
   return (
-    <div className="h-screen w-screen flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] overflow-hidden">
-      {/* Zone 1: Fixed 60px Top Header Bar */}
-      <TopHeader />
+    <ErrorBoundary>
+      <div className="h-screen w-screen flex flex-col bg-[var(--bg-primary)] text-[var(--text-primary)] overflow-hidden">
+        {/* Zone 1: Fixed 60px Top Header Bar */}
+        <TopHeader />
 
-      {/* Main 3-Column Body */}
-      <div className="flex-1 flex min-h-0 overflow-hidden">
-        {/* Zone 2: Collapsible Left Navigation Sidebar (+ Mobile Bottom Tab Bar) */}
-        <LeftSidebar />
+        {/* Main 3-Column Body */}
+        <div className="flex-1 flex min-h-0 overflow-hidden">
+          {/* Zone 2: Collapsible Left Navigation Sidebar (+ Mobile Bottom Tab Bar) */}
+          <LeftSidebar />
 
-        {/* Zone 3: Center Dynamic Main Stage */}
-        <main className="flex-1 min-w-0 min-h-0 relative overflow-hidden">
-          <AnimatePresence mode="wait">
-            <motion.div
-              key={activeTab}
-              initial={{ opacity: 0, y: 6 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -6 }}
-              transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
-              className="h-full w-full"
-            >
-              {activeTab === 'command' && <CommandHub />}
-              {activeTab === 'device' && <DeviceRemote />}
-              {activeTab === 'studio' && <DevStudio />}
-              {activeTab === 'swarm' && <AgentSwarm />}
-              {activeTab === 'memory' && <MemoryVault />}
-              {activeTab === 'api' && <ApiHub />}
-            </motion.div>
-          </AnimatePresence>
-        </main>
+          {/* Zone 3: Center Dynamic Main Stage */}
+          <main className="flex-1 min-w-0 min-h-0 relative overflow-hidden">
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={activeTab}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -6 }}
+                transition={{ duration: 0.16, ease: [0.16, 1, 0.3, 1] }}
+                className="h-full w-full"
+              >
+                <Suspense fallback={<WorkspaceFallback />}>
+                  {activeTab === 'command' && <CommandHub />}
+                  {activeTab === 'device' && <DeviceRemote />}
+                  {activeTab === 'studio' && <DevStudio />}
+                  {activeTab === 'swarm' && <AgentSwarm />}
+                  {activeTab === 'content' && <ContentStudio />}
+                  {activeTab === 'memory' && <MemoryVault />}
+                  {activeTab === 'api' && <ApiHub />}
+                </Suspense>
+              </motion.div>
+            </AnimatePresence>
+          </main>
 
-        {/* Zone 4: Toggleable 300px Right Activity Drawer */}
-        <RightActivityDrawer />
-      </div>
-
-      {/* Personalized Cyber Startup Splash Screen */}
-      <AnimatePresence>
-        {showSplash && <StartupSplash />}
-      </AnimatePresence>
-
-      {/* Global Ctrl+K Spotlight Command Palette */}
-      <CommandPalette />
-
-      {/* Settings & Guardrails Modal */}
-      <SettingsModal />
-
-      {/* PWA Offline Indicator */}
-      {!isOnline && (
-        <div className="fixed bottom-16 md:bottom-4 left-4 z-50 flex items-center gap-2 rounded-xl bg-[#FFB800] px-3.5 py-2 text-xs font-semibold text-[#05050A] shadow-xl">
-          <WifiOff className="w-3.5 h-3.5" />
-          <span>Offline Mode — Local Vault &amp; cached workspace active</span>
+          {/* Zone 4: Toggleable 300px Right Activity Drawer */}
+          <RightActivityDrawer />
         </div>
-      )}
-    </div>
+
+        {/* Personalized Cyber Startup Splash Screen */}
+        <AnimatePresence>
+          {showSplash && <StartupSplash />}
+        </AnimatePresence>
+
+        {/* Global Ctrl+K Spotlight Command Palette */}
+        <CommandPalette />
+
+        {/* Tabbed Settings, Cloud Sync & Audit Log Modal */}
+        <SettingsModal />
+
+        {/* PWA Offline Indicator */}
+        {!isOnline && (
+          <div className="fixed bottom-16 md:bottom-4 left-4 z-50 flex items-center gap-2 rounded-xl bg-[#FFB800] px-3.5 py-2 text-xs font-semibold text-[#05050A] shadow-xl">
+            <WifiOff className="w-3.5 h-3.5" />
+            <span>Offline Mode — Local Vault &amp; cached workspace active</span>
+          </div>
+        )}
+      </div>
+    </ErrorBoundary>
   );
 }

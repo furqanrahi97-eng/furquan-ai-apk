@@ -24,7 +24,15 @@ interface SpeechRecognitionInstance {
   stop: () => void;
 }
 
-const WAKE_PHRASES = ['hey aether', 'aether', 'hey jarvis', 'jarvis', 'ok aether'];
+const WAKE_PHRASES = [
+  'hey furquan',
+  'furquan ai',
+  'ok furquan',
+  'furquan',
+  'hey aether',
+  'hey jarvis',
+  'jarvis',
+];
 
 export function useWakeWordListener() {
   const wakeWordEnabled = useOSStore((s) => s.wakeWordEnabled);
@@ -120,7 +128,7 @@ export function useWakeWordListener() {
     recRef.current = recognition;
     try {
       recognition.start();
-      addLog('info', 'WAKE', 'Background Wake-Word active — say "Hey Aether" or "Jarvis" followed by a command.');
+      addLog('info', 'WAKE', 'Background Wake-Word active — say "Hey Furquan" or "Jarvis" followed by a command.');
     } catch {
       // Ignore if already started
     }

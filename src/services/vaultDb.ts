@@ -1,14 +1,17 @@
 import type {
+  AuditLogEntry,
+  ContentProject,
+  ConversationThread,
   DevProject,
   MacroSequence,
   MemoryItem,
   ScheduledRoutine,
-  StartupProfile,
+  SwarmExecutionRecord,
   UsageRecord,
 } from '../types/os';
 
 const DB_NAME = 'aetheros_vault_v2';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 
 const STORES = {
   memories: 'memories',
@@ -18,6 +21,10 @@ const STORES = {
   usage: 'usage',
   secrets: 'secrets',
   kv: 'kv',
+  conversations: 'conversations',
+  contentProjects: 'contentProjects',
+  auditLogs: 'auditLogs',
+  swarmHistory: 'swarmHistory',
 } as const;
 
 type StoreName = (typeof STORES)[keyof typeof STORES];
@@ -63,6 +70,16 @@ async function deleteFromStore(storeName: StoreName, id: string): Promise<void> 
   return new Promise((resolve, reject) => {
     const tx = db.transaction(storeName, 'readwrite');
     tx.objectStore(storeName).delete(id);
+    tx.oncomplete = () => resolve();
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
+async function clearStore(storeName: StoreName): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction(storeName, 'readwrite');
+    tx.objectStore(storeName).clear();
     tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
@@ -153,4 +170,60 @@ export const vaultDb = {
 
   getUsage: () => getAllFromStore<UsageRecord>(STORES.usage),
   saveUsage: (item: UsageRecord) => putInStore(STORES.usage, item),
+
+  getConversations: () => getAllFromStore<ConversationThread>(STORES.conversations),
+  saveConversation: (item: ConversationThread) => putInStore(STORES.conversations, item),
+  deleteConversation: (id: string) => deleteFromStore(STORES.conversations, id),
+
+  getContentProjects: () => getAllFromStore<ContentProject>(STORES.contentProjects),
+  saveContentProject: (item: ContentProject) => putInStore(STORES.contentProjects, item),
+  deleteContentProject: (id: string) => deleteFromStore(STORES.contentProjects, id),
+
+  getAuditLogs: () => getAllFromStore<AuditLogEntry>(STORES.auditLogs),
+  saveAuditLog: (item: AuditLogEntry) => putInStore(STORES.auditLogs, item),
+
+  getSwarmHistory: () => getAllFromStore<SwarmExecutionRecord>(STORES.swarmHistory),
+  saveSwarmHistory: (item: SwarmExecutionRecord) => putInStore(STORES.swarmHistory, item),
+
+  exportAllData: async () => {
+    const [memories, routines, macros, projects, usage, conversations, contentProjects, auditLogs, swarmHistory] =
+      await Promise.all([
+        getAllFromStore<MemoryItem>(STORES.memories),
+        getAllFromStore<ScheduledRoutine>(STORES.routines),
+        getAllFromStore<MacroSequence>(STORES.macros),
+        getAllFromStore<DevProject>(STORES.projects),
+        getAllFromStore<UsageRecord>(STORES.usage),
+        getAllFromStore<ConversationThread>(STORES.conversations),
+        getAllFromStore<ContentProject>(STORES.contentProjects),
+        getAllFromStore<AuditLogEntry>(STORES.auditLogs),
+        getAllFromStore<SwarmExecutionRecord>(STORES.swarmHistory),
+      ]);
+    return {
+      exportedAt: new Date().toISOString(),
+      app: 'FURQUAN AI',
+      version: '2.5.0',
+      note: 'Encrypted provider keys are intentionally omitted from plain JSON exports for security.',
+      memories,
+      routines,
+      macros,
+      projects,
+      usage,
+      conversations,
+      contentProjects,
+      auditLogs,
+      swarmHistory,
+    };
+  },
+
+  clearAllUserData: async () => {
+    await Promise.all([
+      clearStore(STORES.memories),
+      clearStore(STORES.projects),
+      clearStore(STORES.usage),
+      clearStore(STORES.conversations),
+      clearStore(STORES.contentProjects),
+      clearStore(STORES.auditLogs),
+      clearStore(STORES.swarmHistory),
+    ]);
+  },
 };

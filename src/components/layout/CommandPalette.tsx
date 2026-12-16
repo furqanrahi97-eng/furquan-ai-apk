@@ -3,6 +3,7 @@ import {
   Bot,
   Code2,
   Database,
+  Film,
   KeyRound,
   Moon,
   OctagonX,
@@ -79,14 +80,15 @@ export const CommandPalette: React.FC = () => {
     const close = () => setCommandPaletteOpen(false);
     const items: PaletteAction[] = [
       // Workspaces
-      { id: 'nav-command', group: 'Navigate', label: 'Open Command Hub', hint: 'Voice Orb & AI Chat', icon: Radio, run: () => { setActiveTab('command'); close(); } },
-      { id: 'nav-device', group: 'Navigate', label: 'Open Device Remote', hint: 'Calls, SMS, Vision & Bridge', icon: Smartphone, run: () => { setActiveTab('device'); close(); } },
-      { id: 'nav-studio', group: 'Navigate', label: 'Open Dev Studio', hint: 'App Builder & Live Preview', icon: Code2, run: () => { setActiveTab('studio'); close(); } },
-      { id: 'nav-swarm', group: 'Navigate', label: 'Open Agent Swarm', hint: '4-Agent Pipeline & Research', icon: Bot, run: () => { setActiveTab('swarm'); close(); } },
-      { id: 'nav-memory', group: 'Navigate', label: 'Open Memory Vault', hint: 'IndexedDB Knowledge & Docs', icon: Database, run: () => { setActiveTab('memory'); close(); } },
-      { id: 'nav-api', group: 'Navigate', label: 'Open API Hub', hint: 'Smart Router & Token Tracker', icon: KeyRound, run: () => { setActiveTab('api'); close(); } },
+      { id: 'nav-command', group: 'Navigate', label: 'Open Command Hub', hint: 'Voice Orb & Multi-Chat AI', icon: Radio, run: () => { setActiveTab('command'); close(); } },
+      { id: 'nav-swarm', group: 'Navigate', label: 'Open 10-Agent Swarm', hint: 'Multi-Agent Pipeline & Research', icon: Bot, run: () => { setActiveTab('swarm'); close(); } },
+      { id: 'nav-studio', group: 'Navigate', label: 'Open Web & Android App Studio', hint: 'Live Web Preview + Native Kotlin Compose', icon: Code2, run: () => { setActiveTab('studio'); close(); } },
+      { id: 'nav-content', group: 'Navigate', label: 'Open AI Content Studio', hint: 'Shorts/Reels Scripts, Voiceover & Calendar', icon: Film, run: () => { setActiveTab('content'); close(); } },
+      { id: 'nav-device', group: 'Navigate', label: 'Open Device & Android Control', hint: 'Permissions, Calls, Vision & Bridge', icon: Smartphone, run: () => { setActiveTab('device'); close(); } },
+      { id: 'nav-memory', group: 'Navigate', label: 'Open Memory Vault', hint: 'IndexedDB + Firebase Cloud Memory', icon: Database, run: () => { setActiveTab('memory'); close(); } },
+      { id: 'nav-api', group: 'Navigate', label: 'Open AI Brain & Providers', hint: 'Smart Router, Pricing Tiers & Token Usage', icon: KeyRound, run: () => { setActiveTab('api'); close(); } },
 
-      // Quick OS Controls
+      // Quick Controls
       {
         id: 'act-dnd',
         group: 'System',
@@ -125,7 +127,7 @@ export const CommandPalette: React.FC = () => {
       {
         id: 'act-safety',
         group: 'System',
-        label: 'Switch Safe Mode / Autonomous Mode',
+        label: 'Switch Safe Mode / Fast Mode',
         hint: 'Toggle permission guardrails',
         icon: Shield,
         run: () => {
@@ -147,8 +149,8 @@ export const CommandPalette: React.FC = () => {
       {
         id: 'act-settings',
         group: 'System',
-        label: 'Open Settings & Photo Identity',
-        hint: 'Persona, Voice, Backend URL',
+        label: 'Open Settings, Cloud Sync & Audit Log',
+        hint: 'Google Sync, Voice, Permissions, Privacy',
         icon: Settings,
         run: () => {
           close();
@@ -168,7 +170,6 @@ export const CommandPalette: React.FC = () => {
       },
     ];
 
-    // Macros
     macros.forEach((m) => {
       items.push({
         id: `macro-${m.id}`,
@@ -185,7 +186,6 @@ export const CommandPalette: React.FC = () => {
       });
     });
 
-    // Quick Contacts
     contacts.slice(0, 4).forEach((c) => {
       items.push({
         id: `call-${c.id}`,
@@ -254,7 +254,6 @@ export const CommandPalette: React.FC = () => {
         className="w-full max-w-xl rounded-2xl cyber-glass shadow-[0_24px_80px_rgba(0,0,0,0.75)] overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Search Input */}
         <div className="flex items-center gap-2.5 px-4 py-3.5 border-b border-white/[0.08]">
           <Search className="w-4 h-4 text-[#00F0FF] shrink-0" />
           <input
@@ -277,7 +276,7 @@ export const CommandPalette: React.FC = () => {
                 runSelected(selectedIndex);
               }
             }}
-            placeholder="Jump to workspace, run macro, call contact, or ask AetherOS..."
+            placeholder="Jump to workspace, run macro, call contact, or ask FURQUAN AI..."
             className="flex-1 bg-transparent text-sm text-[#F8FAFC] placeholder:text-[#64748B] focus:outline-none"
           />
           <button
@@ -290,7 +289,6 @@ export const CommandPalette: React.FC = () => {
           </button>
         </div>
 
-        {/* Results */}
         <div className="max-h-[54vh] overflow-y-auto p-2 space-y-0.5">
           {filtered.map((item, idx) => {
             const Icon = item.icon;
@@ -324,14 +322,14 @@ export const CommandPalette: React.FC = () => {
               onClick={() => runSelected(filtered.length)}
               className={`w-full flex items-center gap-3 px-3 py-2.5 rounded-xl text-left transition-colors cursor-pointer ${
                 selectedIndex === filtered.length
-                  ? 'bg-[#7B2CBF]/25 text-[#F8FAFC]'
+                  ? 'bg-[#0088FF]/25 text-[#F8FAFC]'
                   : 'text-[#CBD5E1] hover:bg-white/[0.04]'
               }`}
             >
-              <Sparkles className="w-4 h-4 text-[#C084FC] shrink-0" />
+              <Sparkles className="w-4 h-4 text-[#00F0FF] shrink-0" />
               <div className="min-w-0">
                 <div className="text-xs font-semibold truncate">
-                  Ask AetherOS: &ldquo;{query.trim()}&rdquo;
+                  Ask FURQUAN AI: &ldquo;{query.trim()}&rdquo;
                 </div>
                 <div className="text-[11px] text-[#94A3B8]">Send directly to Command Hub AI</div>
               </div>
@@ -339,7 +337,6 @@ export const CommandPalette: React.FC = () => {
           )}
         </div>
 
-        {/* Footer Hint */}
         <div className="px-4 py-2 border-t border-white/[0.06] flex items-center justify-between text-[11px] font-mono text-[#64748B]">
           <span>↑↓ Navigate · Enter Execute · Esc Close</span>
           <span>Ctrl+K</span>

@@ -1,6 +1,6 @@
 {
-  "appId": "com.aetheros.agent",
-  "appName": "AetherOS",
+  "appId": "com.furquan.ai",
+  "appName": "FURQUAN AI",
   "webDir": "dist",
   "server": {
     "androidScheme": "https",

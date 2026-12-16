@@ -8,23 +8,26 @@ const LEVEL_STYLES: Record<TerminalLog['level'], string> = {
   success: 'text-[#00FF88]',
   warn: 'text-[#FFB800]',
   error: 'text-[#FF2A5F]',
-  agent: 'text-[#C084FC]',
+  agent: 'text-[#60A5FA]',
 };
 
 const AGENT_STATUS_LABELS: Record<string, { label: string; color: string }> = {
-  idle: { label: 'Standby', color: 'text-[#94A3B8]' },
+  idle: { label: 'Standby', color: 'text-[#64748B]' },
   working: { label: 'Active', color: 'text-[#00F0FF]' },
-  done: { label: 'Complete', color: 'text-[#00FF88]' },
+  done: { label: 'Done', color: 'text-[#00FF88]' },
   halted: { label: 'Halted', color: 'text-[#FF2A5F]' },
+  error: { label: 'Error', color: 'text-[#FF2A5F]' },
 };
 
 export const RightActivityDrawer: React.FC = () => {
-  const { rightDrawerOpen, logs, clearLogs, subAgents } = useOSStore();
+  const { rightDrawerOpen, logs, clearLogs, subAgents, setActiveTab } = useOSStore();
   const [filter, setFilter] = useState<'all' | 'agent' | 'error'>('all');
   const endRef = useRef<HTMLDivElement>(null);
 
   const visibleLogs =
     filter === 'all' ? logs : logs.filter((l) => l.level === filter);
+
+  const runningCount = subAgents.filter((a) => a.status === 'working').length;
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -34,34 +37,44 @@ export const RightActivityDrawer: React.FC = () => {
 
   return (
     <aside className="hidden xl:flex flex-col w-[300px] shrink-0 cyber-panel border-y-0 border-r-0 overflow-hidden">
-      {/* Sub-Agents Live Status */}
-      <div className="p-3.5 border-b border-white/[0.08]">
-        <div className="flex items-center justify-between mb-2.5">
-          <h2 className="text-xs font-semibold text-[#F8FAFC] tracking-wide">Active Sub-Agents</h2>
+      {/* 10 Specialized Sub-Agents Compact Live Status */}
+      <div className="p-3.5 border-b border-white/[0.08] flex flex-col max-h-[44%]">
+        <div className="flex items-center justify-between mb-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setActiveTab('swarm')}
+            className="text-xs font-semibold text-[#F8FAFC] hover:text-[#00F0FF] tracking-wide cursor-pointer"
+          >
+            10-Agent Swarm
+          </button>
           <span className="text-[11px] font-mono tabular-nums text-[#94A3B8]">
-            {subAgents.filter((a) => a.status === 'working').length} running
+            {runningCount > 0 ? `${runningCount} active` : `${subAgents.length} ready`}
           </span>
         </div>
 
-        <div className="grid grid-cols-1 gap-2">
+        <div className="overflow-y-auto space-y-1.5 pr-0.5">
           {subAgents.map((agent) => {
             const meta = AGENT_STATUS_LABELS[agent.status] ?? AGENT_STATUS_LABELS.idle;
             return (
               <div
                 key={agent.role}
-                className={`px-3 py-2 rounded-lg bg-[#05050A]/75 border transition-colors ${
+                className={`px-2.5 py-1.5 rounded-lg bg-[#05050A]/75 border transition-colors ${
                   agent.status === 'working'
-                    ? 'border-[#00F0FF]/45'
-                    : agent.status === 'halted'
+                    ? 'border-[#00F0FF]/50'
+                    : agent.status === 'halted' || agent.status === 'error'
                       ? 'border-[#FF2A5F]/45'
-                      : 'border-white/[0.07]'
+                      : agent.status === 'done'
+                        ? 'border-[#00FF88]/30'
+                        : 'border-white/[0.06]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold text-[#F8FAFC]">{agent.name}</span>
-                  <span className={`text-[11px] font-mono ${meta.color}`}>{meta.label}</span>
+                  <span className="text-[11px] font-semibold text-[#F8FAFC] truncate">
+                    {agent.shortName || agent.name}
+                  </span>
+                  <span className={`text-[10px] font-mono shrink-0 ${meta.color}`}>{meta.label}</span>
                 </div>
-                <p className="text-[11px] text-[#94A3B8] truncate mt-0.5">{agent.task}</p>
+                <p className="text-[10px] text-[#94A3B8] truncate mt-0.5">{agent.task}</p>
               </div>
             );
           })}

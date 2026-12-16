@@ -1,0 +1,310 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Owner-scoped FURQUAN AI profile preferences (no PII stored in Firestore).",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "greetingLine": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "persona": {
+          "type": "string",
+          "enum": ["jarvis", "boss", "coder", "tutor"]
+        },
+        "voiceLanguage": {
+          "type": "string",
+          "enum": ["en-IN", "hi-IN", "en-US"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "displayName", "greetingLine", "persona", "voiceLanguage", "createdAt", "updatedAt"]
+    },
+    "MemoryRecord": {
+      "title": "MemoryRecord",
+      "description": "User-controlled persistent AI memory note synced across devices.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "enum": ["preference", "contact", "coding", "project", "document", "mission"]
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "content": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4000
+        },
+        "tags": {
+          "type": "array",
+          "description": "Up to 10 short topic tags."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "category", "title", "content", "tags", "createdAt", "updatedAt"]
+    },
+    "ConversationRecord": {
+      "title": "ConversationRecord",
+      "description": "Metadata header for a user chat thread; turns live in the messages subcollection.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "preview": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "messageCount": {
+          "type": "integer"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "title", "preview", "messageCount", "createdAt", "updatedAt"]
+    },
+    "ChatMessageRecord": {
+      "title": "ChatMessageRecord",
+      "description": "Individual message inside a user conversation subcollection.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "conversationId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["user", "assistant", "system"]
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 12000
+        },
+        "modelUsed": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "conversationId", "role", "text", "modelUsed", "createdAt"]
+    },
+    "ContentProjectRecord": {
+      "title": "ContentProjectRecord",
+      "description": "AI Content Studio script and creator package with explicit approval state.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "format": {
+          "type": "string",
+          "enum": ["shorts", "reels", "youtube", "post"]
+        },
+        "language": {
+          "type": "string",
+          "enum": ["hinglish", "hindi", "english"]
+        },
+        "topic": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "hook": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "script": {
+          "type": "string",
+          "maxLength": 8000
+        },
+        "voiceoverText": {
+          "type": "string",
+          "maxLength": 6000
+        },
+        "videoPrompt": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "imagePrompt": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "caption": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "hashtags": {
+          "type": "array",
+          "description": "Up to 15 hashtags."
+        },
+        "scheduledDate": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "approvalStatus": {
+          "type": "string",
+          "enum": ["draft", "approved", "exported"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "format",
+        "language",
+        "topic",
+        "hook",
+        "script",
+        "voiceoverText",
+        "videoPrompt",
+        "imagePrompt",
+        "caption",
+        "hashtags",
+        "scheduledDate",
+        "approvalStatus",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuditLogRecord": {
+      "title": "AuditLogRecord",
+      "description": "Append-only security decision record for approvals, denials, and Kill Switch triggers.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "actionType": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "target": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "decision": {
+          "type": "string",
+          "enum": ["approved", "rejected", "blocked", "kill_switch"]
+        },
+        "detail": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "actionType", "target", "decision", "detail", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Owner-only FURQUAN AI profile preferences document."
+    },
+    "/users/{userId}/memories/{memoryId}": {
+      "schema": { "$ref": "#/entities/MemoryRecord" },
+      "description": "Owner-only long-term AI memories."
+    },
+    "/users/{userId}/conversations/{conversationId}": {
+      "schema": { "$ref": "#/entities/ConversationRecord" },
+      "description": "Owner-only chat conversation metadata headers."
+    },
+    "/users/{userId}/conversations/{conversationId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessageRecord" },
+      "description": "Owner-only chat messages belonging to a conversation."
+    },
+    "/users/{userId}/contentProjects/{projectId}": {
+      "schema": { "$ref": "#/entities/ContentProjectRecord" },
+      "description": "Owner-only AI Content Studio packages with approval status."
+    },
+    "/users/{userId}/auditLogs/{auditId}": {
+      "schema": { "$ref": "#/entities/AuditLogRecord" },
+      "description": "Append-only security audit log for sensitive action approvals and denials."
+    }
+  }
+}

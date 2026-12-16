@@ -5,6 +5,7 @@ import {
   ChevronRight,
   Code2,
   Database,
+  Film,
   KeyRound,
   Mic,
   Moon,
@@ -15,13 +16,19 @@ import {
 import { useOSStore } from '../../store/useOSStore';
 import type { NavTab } from '../../types/os';
 
-const NAV_ITEMS: Array<{ id: NavTab; label: string; shortLabel: string; icon: React.ComponentType<{ className?: string }> }> = [
+const NAV_ITEMS: Array<{
+  id: NavTab;
+  label: string;
+  shortLabel: string;
+  icon: React.ComponentType<{ className?: string }>;
+}> = [
   { id: 'command', label: 'Command Hub', shortLabel: 'Hub', icon: Radio },
-  { id: 'device', label: 'Device Remote', shortLabel: 'Remote', icon: Smartphone },
-  { id: 'studio', label: 'Dev Studio', shortLabel: 'Studio', icon: Code2 },
-  { id: 'swarm', label: 'Agent Swarm', shortLabel: 'Swarm', icon: Bot },
+  { id: 'swarm', label: '10-Agent Swarm', shortLabel: 'Swarm', icon: Bot },
+  { id: 'studio', label: 'App Studio', shortLabel: 'Studio', icon: Code2 },
+  { id: 'content', label: 'Content Studio', shortLabel: 'Content', icon: Film },
+  { id: 'device', label: 'Device & Android', shortLabel: 'Device', icon: Smartphone },
   { id: 'memory', label: 'Memory Vault', shortLabel: 'Vault', icon: Database },
-  { id: 'api', label: 'API Hub', shortLabel: 'API', icon: KeyRound },
+  { id: 'api', label: 'AI Brain & API', shortLabel: 'Brain', icon: KeyRound },
 ];
 
 export const LeftSidebar: React.FC = () => {
@@ -49,7 +56,7 @@ export const LeftSidebar: React.FC = () => {
           <button
             type="button"
             onClick={() => void startNewMission()}
-            className={`w-full flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-[#00F0FF]/12 hover:bg-[#00F0FF]/20 border border-[#00F0FF]/35 text-[#00F0FF] text-sm font-semibold transition-all cursor-pointer whitespace-nowrap`}
+            className="w-full flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-[#00F0FF]/12 hover:bg-[#00F0FF]/20 border border-[#00F0FF]/35 text-[#00F0FF] text-sm font-semibold transition-all cursor-pointer whitespace-nowrap"
             title="Start a fresh mission"
           >
             <Plus className="w-4 h-4 shrink-0" />
@@ -57,7 +64,7 @@ export const LeftSidebar: React.FC = () => {
           </button>
         </div>
 
-        <nav className="flex-1 px-2.5 py-1 space-y-1 overflow-y-auto" aria-label="Primary OS navigation">
+        <nav className="flex-1 px-2.5 py-1 space-y-1 overflow-y-auto" aria-label="Primary FURQUAN AI navigation">
           {NAV_ITEMS.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -85,7 +92,7 @@ export const LeftSidebar: React.FC = () => {
           <button
             type="button"
             onClick={toggleWakeWord}
-            title="Toggle Hands-Free Voice Wake-Word ('Hey Aether')"
+            title='Toggle Hands-Free Voice Wake-Word ("Hey Furquan")'
             className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
               wakeWordEnabled
                 ? 'bg-[#00FF88]/10 border-[#00FF88]/35 text-[#00FF88]'
@@ -107,7 +114,7 @@ export const LeftSidebar: React.FC = () => {
             title="Toggle Ultra-OLED Pure Black Theme"
             className={`w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs font-medium border transition-colors cursor-pointer ${
               ultraOled
-                ? 'bg-[#7B2CBF]/18 border-[#7B2CBF]/45 text-[#E2D4F8]'
+                ? 'bg-[#0088FF]/18 border-[#0088FF]/45 text-[#93C5FD]'
                 : 'bg-white/[0.02] border-white/[0.06] text-[#94A3B8] hover:text-[#F8FAFC]'
             } ${sidebarCollapsed ? 'justify-center px-0' : ''}`}
           >
@@ -138,10 +145,10 @@ export const LeftSidebar: React.FC = () => {
         </div>
       </aside>
 
-      {/* Mobile Compact Bottom Tab Bar (<= 56px height to respect 15% mobile sticky cap) */}
+      {/* Mobile Compact Bottom Tab Bar (56px height, scrollable horizontally across 7 tabs) */}
       <nav
-        aria-label="Mobile OS navigation"
-        className="md:hidden fixed bottom-0 inset-x-0 h-[56px] cyber-glass border-x-0 border-b-0 z-30 flex items-center justify-around px-1"
+        aria-label="Mobile FURQUAN AI navigation"
+        className="md:hidden fixed bottom-0 inset-x-0 h-[56px] cyber-glass border-x-0 border-b-0 z-30 flex items-center justify-between overflow-x-auto px-1 gap-0.5"
       >
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
@@ -151,12 +158,12 @@ export const LeftSidebar: React.FC = () => {
               key={item.id}
               type="button"
               onClick={() => setActiveTab(item.id)}
-              className={`flex flex-col items-center justify-center min-w-[48px] h-11 rounded-lg text-[10px] font-medium transition-colors ${
+              className={`flex flex-col items-center justify-center min-w-[50px] flex-1 h-11 rounded-lg text-[10px] font-medium transition-colors shrink-0 ${
                 active ? 'text-[#00F0FF]' : 'text-[#94A3B8]'
               }`}
             >
               <Icon className="w-4 h-4 mb-0.5" />
-              <span>{item.shortLabel}</span>
+              <span className="truncate">{item.shortLabel}</span>
             </button>
           );
         })}

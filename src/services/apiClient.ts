@@ -42,10 +42,38 @@ export interface DevGenerateResponse {
   usage: TokenUsage;
 }
 
+export interface AndroidGenerateResponse {
+  projectName: string;
+  packageName: string;
+  minSdk: number;
+  targetSdk: number;
+  summary: string;
+  buildNotes: string;
+  files: DevFile[];
+  modelUsed: string;
+  latencyMs: number;
+  usage: TokenUsage;
+}
+
 export interface SwarmStepResponse {
   role: SubAgentRole;
+  label: string;
   output: string;
   sources: ChatSource[];
+  modelUsed: string;
+  latencyMs: number;
+  usage: TokenUsage;
+}
+
+export interface ContentStudioResponse {
+  title: string;
+  hook: string;
+  script: string;
+  voiceoverText: string;
+  videoPrompt: string;
+  imagePrompt: string;
+  caption: string;
+  hashtags: string[];
   modelUsed: string;
   latencyMs: number;
   usage: TokenUsage;
@@ -103,7 +131,7 @@ export const apiClient = {
     const target = base ? `${base}/api/health` : '/api/health';
     const res = await fetch(target);
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json() as Promise<{ ok: boolean; geminiReady: boolean }>;
+    return res.json() as Promise<{ ok: boolean; app?: string; version?: string; geminiReady: boolean }>;
   },
 
   sendCommand: (
@@ -131,17 +159,38 @@ export const apiClient = {
   generateDevProject: (
     payload: {
       prompt: string;
-      targetType: 'web' | 'mobile';
+      targetType: 'web' | 'react' | 'mobile';
       existingFiles?: DevFile[];
       consoleErrors?: string[];
     },
     signal?: AbortSignal
   ) => postJson<DevGenerateResponse>('/api/ai/dev-generate', payload, signal),
 
+  generateAndroidProject: (
+    payload: {
+      prompt: string;
+      packageName?: string;
+      existingFiles?: DevFile[];
+      buildErrorLog?: string;
+    },
+    signal?: AbortSignal
+  ) => postJson<AndroidGenerateResponse>('/api/ai/android-generate', payload, signal),
+
   runSwarmStep: (
     payload: { agentRole: SubAgentRole; goal: string; priorOutputs: string },
     signal?: AbortSignal
   ) => postJson<SwarmStepResponse>('/api/ai/swarm', payload, signal),
+
+  generateContentPackage: (
+    payload: {
+      topic: string;
+      format: 'shorts' | 'reels' | 'youtube' | 'post';
+      language: 'hinglish' | 'hindi' | 'english';
+      tone?: string;
+      durationSec?: number;
+    },
+    signal?: AbortSignal
+  ) => postJson<ContentStudioResponse>('/api/ai/content-studio', payload, signal),
 
   draftReply: (
     payload: { sender: string; message: string; language: string; tone?: string },

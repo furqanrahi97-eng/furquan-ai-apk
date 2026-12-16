@@ -1,0 +1,446 @@
+import {
+  collection,
+  deleteDoc,
+  doc,
+  getDoc,
+  getDocs,
+  limit,
+  query,
+  serverTimestamp,
+  setDoc,
+  Timestamp,
+  updateDoc,
+  where,
+} from 'firebase/firestore';
+import { signInWithPopup, signOut, type User } from 'firebase/auth';
+import { auth, db, googleProvider, handleFirestoreError, OperationType } from '../firebase';
+import type {
+  AuditLogEntry,
+  ChatMessage,
+  ContentProject,
+  ConversationThread,
+  MemoryItem,
+  PersonaId,
+} from '../types/os';
+
+const SAFE_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
+
+function sanitizeId(raw: string, fallbackPrefix: string): string {
+  const cleaned = raw.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 120);
+  if (SAFE_ID_REGEX.test(cleaned)) return cleaned;
+  return `${fallbackPrefix}_${Date.now()}`;
+}
+
+function clampStr(val: string | undefined, max: number, fallback = ''): string {
+  const s = (val ?? fallback).trim();
+  return s.slice(0, max);
+}
+
+function clampList(arr: string[] | undefined, maxItems: number, maxItemLen = 64): string[] {
+  if (!Array.isArray(arr)) return [];
+  return arr
+    .map((x) => String(x ?? '').trim().slice(0, maxItemLen))
+    .filter(Boolean)
+    .slice(0, maxItems);
+}
+
+function toMillis(ts: unknown): number {
+  if (ts instanceof Timestamp) return ts.toMillis();
+  if (typeof ts === 'number') return ts;
+  return Date.now();
+}
+
+export async function signInWithGoogleAccount(): Promise<User> {
+  const result = await signInWithPopup(auth, googleProvider);
+  return result.user;
+}
+
+export async function signOutGoogleAccount(): Promise<void> {
+  await signOut(auth);
+}
+
+export async function ensureUserProfileDoc(
+  uid: string,
+  prefs: {
+    displayName: string;
+    greetingLine: string;
+    persona: PersonaId;
+    voiceLanguage: 'en-IN' | 'hi-IN' | 'en-US';
+  }
+): Promise<void> {
+  const safeUid = sanitizeId(uid, 'usr');
+  const path = `users/${safeUid}`;
+  const ref = doc(db, 'users', safeUid);
+  try {
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        uid: safeUid,
+        displayName: clampStr(prefs.displayName, 80, 'Furquan Rahi') || 'Furquan Rahi',
+        greetingLine: clampStr(prefs.greetingLine, 120, 'Welcome back') || 'Welcome back',
+        persona: prefs.persona,
+        voiceLanguage: prefs.voiceLanguage,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        displayName: clampStr(prefs.displayName, 80, 'Furquan Rahi') || 'Furquan Rahi',
+        greetingLine: clampStr(prefs.greetingLine, 120, 'Welcome back') || 'Welcome back',
+        persona: prefs.persona,
+        voiceLanguage: prefs.voiceLanguage,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function syncMemoryToCloud(uid: string, item: MemoryItem): Promise<void> {
+  const safeUid = sanitizeId(uid, 'usr');
+  const memId = sanitizeId(item.id, 'mem');
+  const path = `users/${safeUid}/memories/${memId}`;
+  try {
+    const ref = doc(db, 'users', safeUid, 'memories', memId);
+    const snap = await getDoc(ref);
+    const base = {
+      category: item.category,
+      title: clampStr(item.title, 160, 'Memory') || 'Memory',
+      content: clampStr(item.content, 4000, '-') || '-',
+      tags: clampList(item.tags, 10, 64),
+      updatedAt: serverTimestamp(),
+    };
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ownerId: safeUid,
+        ...base,
+        createdAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, base);
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteMemoryFromCloud(uid: string, id: string): Promise<void> {
+  const safeUid = sanitizeId(uid, 'usr');
+  const memId = sanitizeId(id, 'mem');
+  const path = `users/${safeUid}/memories/${memId}`;
+  try {
+    await deleteDoc(doc(db, 'users', safeUid, 'memories', memId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function syncConversationHeaderToCloud(
+  uid: string,
+  thread: ConversationThread
+): Promise<void> {
+  const safeUid = sanitizeId(uid, 'usr');
+  const convId = sanitizeId(thread.id, 'chat');
+  const path = `users/${safeUid}/conversations/${convId}`;
+  try {
+    const ref = doc(db, 'users', safeUid, 'conversations', convId);
+    const snap = await getDoc(ref);
+    const lastText = thread.messages[thread.messages.length - 1]?.text ?? '';
+    const title = clampStr(thread.title, 120, 'New Chat') || 'New Chat';
+    const preview = clampStr(lastText, 300, '');
+    const messageCount = Math.min(5000, Math.max(0, thread.messages.length));
+
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ownerId: safeUid,
+        title,
+        preview,
+        messageCount,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else {
+      await updateDoc(ref, {
+        title,
+        preview,
+        messageCount,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function syncMessageToCloud(
+  uid: string,
+  conversationId: string,
+  msg: ChatMessage
+): Promise<void> {
+  const safeUid = sanitizeId(uid, 'usr');
+  const convId = sanitizeId(conversationId, 'chat');
+  const msgId = sanitizeId(msg.id, 'msg');
+  const path = `users/${safeUid}/conversations/${convId}/messages/${msgId}`;
+  try {
+    const ref = doc(db, 'users', safeUid, 'conversations', convId, 'messages', msgId);
+    await setDoc(ref, {
+      ownerId: safeUid,
+      conversationId: convId,
+      role: msg.role,
+      text: clampStr(msg.text, 12000, '...') || '...',
+      modelUsed: clampStr(msg.modelUsed, 80, ''),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function deleteConversationFromCloud(uid: string, conversationId: string): Promise<void> {
+  const safeUid = sanitizeId(uid, 'usr');
+  const convId = sanitizeId(conversationId, 'chat');
+  const path = `users/${safeUid}/conversations/${convId}`;
+  try {
+    await deleteDoc(doc(db, 'users', safeUid, 'conversations', convId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function syncContentProjectToCloud(uid: string, proj: ContentProject): Promise<void> {
+  const safeUid = sanitizeId(uid, 'usr');
+  const projId = sanitizeId(proj.id, 'cnt');
+  const path = `users/${safeUid}/contentProjects/${projId}`;
+  try {
+    const ref = doc(db, 'users', safeUid, 'contentProjects', projId);
+    const snap = await getDoc(ref);
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ownerId: safeUid,
+        title: clampStr(proj.title, 160, 'Untitled') || 'Untitled',
+        format: proj.format,
+        language: proj.language,
+        topic: clampStr(proj.topic, 500, 'General') || 'General',
+        hook: clampStr(proj.hook, 1000, ''),
+        script: clampStr(proj.script, 8000, ''),
+        voiceoverText: clampStr(proj.voiceoverText, 6000, ''),
+        videoPrompt: clampStr(proj.videoPrompt, 2000, ''),
+        imagePrompt: clampStr(proj.imagePrompt, 2000, ''),
+        caption: clampStr(proj.caption, 2000, ''),
+        hashtags: clampList(proj.hashtags, 15, 64),
+        scheduledDate: clampStr(proj.scheduledDate, 32, ''),
+        approvalStatus: 'draft',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function updateContentStatusInCloud(
+  uid: string,
+  projectId: string,
+  approvalStatus: ContentProject['approvalStatus']
+): Promise<void> {
+  const safeUid = sanitizeId(uid, 'usr');
+  const projId = sanitizeId(projectId, 'cnt');
+  const path = `users/${safeUid}/contentProjects/${projId}`;
+  try {
+    await updateDoc(doc(db, 'users', safeUid, 'contentProjects', projId), {
+      approvalStatus,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteContentProjectFromCloud(uid: string, projectId: string): Promise<void> {
+  const safeUid = sanitizeId(uid, 'usr');
+  const projId = sanitizeId(projectId, 'cnt');
+  const path = `users/${safeUid}/contentProjects/${projId}`;
+  try {
+    await deleteDoc(doc(db, 'users', safeUid, 'contentProjects', projId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function syncAuditLogToCloud(uid: string, entry: AuditLogEntry): Promise<void> {
+  const safeUid = sanitizeId(uid, 'usr');
+  const audId = sanitizeId(entry.id, 'aud');
+  const path = `users/${safeUid}/auditLogs/${audId}`;
+  try {
+    await setDoc(doc(db, 'users', safeUid, 'auditLogs', audId), {
+      ownerId: safeUid,
+      actionType: clampStr(entry.actionType, 64, 'action') || 'action',
+      target: clampStr(entry.target, 160, 'system') || 'system',
+      decision: entry.decision,
+      detail: clampStr(entry.detail, 600, ''),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export async function pullCloudVault(uid: string): Promise<{
+  memories: MemoryItem[];
+  conversations: ConversationThread[];
+  contentProjects: ContentProject[];
+  auditLogs: AuditLogEntry[];
+}> {
+  const safeUid = sanitizeId(uid, 'usr');
+
+  const memoriesPath = `users/${safeUid}/memories`;
+  const conversationsPath = `users/${safeUid}/conversations`;
+  const contentPath = `users/${safeUid}/contentProjects`;
+  const auditPath = `users/${safeUid}/auditLogs`;
+
+  let memories: MemoryItem[] = [];
+  let conversations: ConversationThread[] = [];
+  let contentProjects: ContentProject[] = [];
+  let auditLogs: AuditLogEntry[] = [];
+
+  try {
+    const memSnap = await getDocs(
+      query(
+        collection(db, 'users', safeUid, 'memories'),
+        where('ownerId', '==', safeUid),
+        limit(50)
+      )
+    );
+    memories = memSnap.docs
+      .map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          category: data.category,
+          title: String(data.title ?? ''),
+          content: String(data.content ?? ''),
+          tags: Array.isArray(data.tags) ? data.tags.map(String) : [],
+          createdAt: toMillis(data.createdAt),
+        };
+      })
+      .sort((a, b) => b.createdAt - a.createdAt);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, memoriesPath);
+  }
+
+  try {
+    const convSnap = await getDocs(
+      query(
+        collection(db, 'users', safeUid, 'conversations'),
+        where('ownerId', '==', safeUid),
+        limit(20)
+      )
+    );
+    conversations = (
+      await Promise.all(
+        convSnap.docs.map(async (d) => {
+          const data = d.data();
+          const msgPath = `users/${safeUid}/conversations/${d.id}/messages`;
+          let msgs: ChatMessage[] = [];
+          try {
+            const msgSnap = await getDocs(
+              query(
+                collection(db, 'users', safeUid, 'conversations', d.id, 'messages'),
+                where('ownerId', '==', safeUid),
+                limit(60)
+              )
+            );
+            msgs = msgSnap.docs
+              .map((md) => {
+                const mdata = md.data();
+                return {
+                  id: md.id,
+                  role: mdata.role,
+                  text: String(mdata.text ?? ''),
+                  modelUsed: mdata.modelUsed ? String(mdata.modelUsed) : undefined,
+                  timestamp: toMillis(mdata.createdAt),
+                };
+              })
+              .sort((a, b) => a.timestamp - b.timestamp);
+          } catch (err) {
+            handleFirestoreError(err, OperationType.LIST, msgPath);
+          }
+
+          return {
+            id: d.id,
+            title: String(data.title ?? 'Cloud Chat'),
+            messages: msgs,
+            createdAt: toMillis(data.createdAt),
+            updatedAt: toMillis(data.updatedAt),
+          };
+        })
+      )
+    ).sort((a, b) => b.updatedAt - a.updatedAt);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, conversationsPath);
+  }
+
+  try {
+    const cntSnap = await getDocs(
+      query(
+        collection(db, 'users', safeUid, 'contentProjects'),
+        where('ownerId', '==', safeUid),
+        limit(30)
+      )
+    );
+    contentProjects = cntSnap.docs
+      .map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          title: String(data.title ?? ''),
+          format: data.format,
+          language: data.language,
+          topic: String(data.topic ?? ''),
+          hook: String(data.hook ?? ''),
+          script: String(data.script ?? ''),
+          voiceoverText: String(data.voiceoverText ?? ''),
+          videoPrompt: String(data.videoPrompt ?? ''),
+          imagePrompt: String(data.imagePrompt ?? ''),
+          caption: String(data.caption ?? ''),
+          hashtags: Array.isArray(data.hashtags) ? data.hashtags.map(String) : [],
+          scheduledDate: String(data.scheduledDate ?? ''),
+          approvalStatus: data.approvalStatus,
+          createdAt: toMillis(data.createdAt),
+          updatedAt: toMillis(data.updatedAt),
+        };
+      })
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, contentPath);
+  }
+
+  try {
+    const audSnap = await getDocs(
+      query(
+        collection(db, 'users', safeUid, 'auditLogs'),
+        where('ownerId', '==', safeUid),
+        limit(50)
+      )
+    );
+    auditLogs = audSnap.docs
+      .map((d) => {
+        const data = d.data();
+        return {
+          id: d.id,
+          timestamp: toMillis(data.createdAt),
+          actionType: String(data.actionType ?? ''),
+          target: String(data.target ?? ''),
+          decision: data.decision,
+          detail: String(data.detail ?? ''),
+        };
+      })
+      .sort((a, b) => b.timestamp - a.timestamp);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, auditPath);
+  }
+
+  return { memories, conversations, contentProjects, auditLogs };
+}

@@ -26,7 +26,7 @@ jobs:
       - name: Install dependencies
         run: npm install --no-audit --no-fund
 
-      - name: Build AetherOS web app
+      - name: Build FURQUAN AI web app
         run: npm run build
 
       - name: Setup Temurin Java 21
@@ -65,7 +65,7 @@ jobs:
             fi
           fi
 
-          # Apply AetherOS launcher icons to density-specific mipmap folders only
+          # Apply FURQUAN AI launcher icons to density-specific mipmap folders only
           if [ -f "public/pwa-512x512.png" ]; then
             for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
               dir="android/app/src/main/res/mipmap-${density}"
@@ -130,7 +130,7 @@ jobs:
           REPO_NAME="${GITHUB_REPOSITORY##*/}"
           SAFE_REPO_NAME=$(echo "$REPO_NAME" | tr '[:upper:]' '[:lower:]' | sed -E 's/[^a-z0-9._-]+/-/g; s/^-+//; s/-+$//')
           if [ -z "$SAFE_REPO_NAME" ]; then
-            SAFE_REPO_NAME="aetheros"
+            SAFE_REPO_NAME="furquan-ai"
           fi
           ASSET_FILENAME="${SAFE_REPO_NAME}-debug-build-${GITHUB_RUN_NUMBER}.apk"
           ASSET_PATH="${RELEASE_DIR}/${ASSET_FILENAME}"
@@ -164,7 +164,7 @@ jobs:
           esac
 
           RELEASE_TAG="debug-apk-build-${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
-          RELEASE_TITLE="Debug APK Build #${GITHUB_RUN_NUMBER}"
+          RELEASE_TITLE="FURQUAN AI Debug APK Build #${GITHUB_RUN_NUMBER}"
 
           NOTES=$(cat <<EOF
           Automatically generated Android debug APK built by GitHub Actions.

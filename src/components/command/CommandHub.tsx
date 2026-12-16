@@ -1,14 +1,22 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Camera,
   Check,
+  Copy,
+  Download,
+  Edit3,
   ExternalLink,
+  MessageSquare,
   Mic,
   MicOff,
   Paperclip,
+  Plus,
+  Search,
   Send,
   ShieldAlert,
   Sparkles,
+  Square,
+  Trash2,
   Volume2,
   VolumeX,
   X,
@@ -19,6 +27,7 @@ import { apiClient } from '../../services/apiClient';
 import { bridgeClient } from '../../services/bridgeClient';
 import { playConfirmChime, playWakeChime } from '../../services/soundFx';
 import { VoiceOrbCanvas } from './VoiceOrbCanvas';
+import { SafeMarkdown } from './SafeMarkdown';
 import type { ActionProposal } from '../../types/os';
 
 interface SpeechRecognitionEventLike {
@@ -54,8 +63,15 @@ function isSafeHttpUrl(url: string): boolean {
 export const CommandHub: React.FC = () => {
   const {
     messages,
+    conversations,
+    activeConversationId,
+    createConversation,
+    selectConversation,
+    renameConversation,
+    deleteConversation,
     addMessage,
     updateActionStatus,
+    recordAuditLog,
     orbState,
     setOrbState,
     persona,
@@ -69,6 +85,9 @@ export const CommandHub: React.FC = () => {
     setVoiceLanguage,
     ttsEnabled,
     toggleTts,
+    ttsVoiceName,
+    isSpeaking,
+    setIsSpeaking,
     macros,
     markMacroTriggered,
     addLog,
@@ -90,6 +109,11 @@ export const CommandHub: React.FC = () => {
   const [liveTranscript, setLiveTranscript] = useState('');
   const [audioLevel, setAudioLevel] = useState(0);
   const [macrosOpen, setMacrosOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [chatSearch, setChatSearch] = useState('');
+  const [editingChatId, setEditingChatId] = useState<string | null>(null);
+  const [editingChatTitle, setEditingChatTitle] = useState('');
+  const [copiedMsgId, setCopiedMsgId] = useState<string | null>(null);
   const [attachment, setAttachment] = useState<{
     name: string;
     mimeType: string;
@@ -103,6 +127,21 @@ export const CommandHub: React.FC = () => {
   const audioCtxRef = useRef<AudioContext | null>(null);
   const audioRafRef = useRef<number>(0);
   const mediaStreamRef = useRef<MediaStream | null>(null);
+
+  const filteredConversations = useMemo(() => {
+    const q = chatSearch.trim().toLowerCase();
+    if (!q) return conversations;
+    return conversations.filter(
+      (c) =>
+        c.title.toLowerCase().includes(q) ||
+        c.messages.some((m) => m.text.toLowerCase().includes(q))
+    );
+  }, [conversations, chatSearch]);
+
+  const activeConversation = useMemo(
+    () => conversations.find((c) => c.id === activeConversationId),
+    [conversations, activeConversationId]
+  );
 
   useEffect(() => {
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -160,19 +199,68 @@ export const CommandHub: React.FC = () => {
     }
   };
 
-  const speakResponse = (text: string) => {
-    if (!ttsEnabled || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+  const stopSpeaking = () => {
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setIsSpeaking(false);
+  };
+
+  const speakResponse = (text: string, force = false) => {
+    if ((!ttsEnabled && !force) || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     window.speechSynthesis.cancel();
-    const utter = new SpeechSynthesisUtterance(text.slice(0, 320));
+    const cleaned = text.replace(/```[\s\S]*?```/g, ' Code block omitted. ').replace(/[*#`]/g, '');
+    const utter = new SpeechSynthesisUtterance(cleaned.slice(0, 420));
     utter.lang = voiceLanguage;
-    utter.rate = 1.04;
+    utter.rate = 1.03;
+
+    if (ttsVoiceName) {
+      const voices = window.speechSynthesis.getVoices();
+      const matched = voices.find((v) => v.name === ttsVoiceName);
+      if (matched) utter.voice = matched;
+    }
+
+    utter.onstart = () => setIsSpeaking(true);
+    utter.onend = () => setIsSpeaking(false);
+    utter.onerror = () => setIsSpeaking(false);
     window.speechSynthesis.speak(utter);
   };
 
-  const executeActionProposal = async (messageId: string, action: ActionProposal) => {
+  const exportActiveConversation = () => {
+    const title = activeConversation?.title || 'furquan-ai-chat';
+    const md = [
+      `# ${title}`,
+      `Exported from FURQUAN AI on ${new Date().toLocaleString()}`,
+      '',
+      ...messages.map((m) => {
+        const sender = m.role === 'user' ? 'User' : m.role === 'assistant' ? 'FURQUAN AI' : 'System';
+        return `## ${sender} (${new Date(m.timestamp).toLocaleTimeString()})\n\n${m.text}\n`;
+      }),
+    ].join('\n');
+
+    const blob = new Blob([md], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${title.toLowerCase().replace(/[^a-z0-9]+/g, '-') || 'chat'}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
+    addLog('success', 'CHAT', `Exported conversation "${title}" as Markdown.`);
+  };
+
+  const executeActionProposal = async (messageId: string, action: ActionProposal, userApproved = false) => {
     setOrbState('executing');
-    setSubAgent('executor', 'working', `Executing: ${action.label}`);
+    setSubAgent('orchestrator', 'working', `Executing: ${action.label}`);
     addLog('agent', 'EXECUTOR', `Running action [${action.type}]: ${action.label}`);
+
+    if (userApproved) {
+      await recordAuditLog({
+        actionType: action.type,
+        target: action.label,
+        decision: 'approved',
+        detail: action.detail,
+      });
+    }
 
     let resultMsg = '';
     try {
@@ -180,7 +268,10 @@ export const CommandHub: React.FC = () => {
         const setting = String(action.payload.setting ?? '').toLowerCase();
         const val = action.payload.value;
         if (setting === 'wifi' || setting === 'bluetooth' || setting === 'flashlight' || setting === 'dnd') {
-          const boolVal = typeof val === 'boolean' ? val : String(val).toLowerCase() !== 'off' && String(val).toLowerCase() !== 'false';
+          const boolVal =
+            typeof val === 'boolean'
+              ? val
+              : String(val).toLowerCase() !== 'off' && String(val).toLowerCase() !== 'false';
           updateDeviceControl(setting, boolVal);
           const res = await bridgeClient.sendCommand(setting, { value: boolVal });
           resultMsg = res.message;
@@ -200,7 +291,7 @@ export const CommandHub: React.FC = () => {
         const appPrompt = String(action.payload.appPrompt ?? action.detail);
         setDevPromptDraft(appPrompt);
         setActiveTab('studio');
-        resultMsg = 'Loaded prompt in Dev Studio workspace.';
+        resultMsg = 'Loaded prompt in App & Web Builder Studio.';
       } else if (action.type === 'save_memory') {
         await addMemory({
           category: 'preference',
@@ -211,7 +302,7 @@ export const CommandHub: React.FC = () => {
         resultMsg = 'Stored in Local Memory Vault (IndexedDB).';
       } else if (action.type === 'web_research') {
         const query = String(action.payload.query ?? action.detail);
-        setSubAgent('researcher', 'working', `Searching web: ${query}`);
+        setSubAgent('research', 'working', `Searching web: ${query}`);
         const ctrl = createAbortController();
         const res = await apiClient.runResearch({ query }, ctrl.signal);
         addMessage({
@@ -224,7 +315,7 @@ export const CommandHub: React.FC = () => {
           latencyMs: res.latencyMs,
           sources: res.sources,
         });
-        setSubAgent('researcher', 'done', `Cited ${res.sources.length} web sources`);
+        setSubAgent('research', 'done', `Cited ${res.sources.length} web sources`);
         resultMsg = `Completed live search (${res.sources.length} sources).`;
       } else {
         const res = await bridgeClient.sendCommand(action.type, action.payload);
@@ -234,12 +325,12 @@ export const CommandHub: React.FC = () => {
       updateActionStatus(messageId, action.id, 'executed', resultMsg);
       playConfirmChime();
       addLog('success', 'EXECUTOR', `${action.label} — ${resultMsg}`);
-      setSubAgent('executor', 'done', action.label);
+      setSubAgent('orchestrator', 'done', action.label);
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Execution aborted';
       updateActionStatus(messageId, action.id, 'rejected', msg);
       addLog('error', 'EXECUTOR', `Failed ${action.label}: ${msg}`);
-      setSubAgent('executor', 'halted', msg);
+      setSubAgent('orchestrator', 'halted', msg);
     } finally {
       window.setTimeout(() => setOrbState('idle'), 900);
     }
@@ -249,12 +340,13 @@ export const CommandHub: React.FC = () => {
     const promptText = (overridePrompt ?? input).trim();
     if ((!promptText && !attachment) || isSending) return;
 
-    const finalPrompt = promptText || `Analyze the attached file (${attachment?.name ?? 'media'}) and summarize key insights.`;
+    const finalPrompt =
+      promptText || `Analyze the attached file (${attachment?.name ?? 'media'}) and summarize key insights.`;
     setInput('');
     setLiveTranscript('');
     setIsSending(true);
     setOrbState('thinking');
-    setSubAgent('planner', 'working', `Analyzing: ${finalPrompt.slice(0, 44)}`);
+    setSubAgent('orchestrator', 'working', `Routing: ${finalPrompt.slice(0, 44)}`);
     addLog('info', 'COMMAND', `User: "${finalPrompt.slice(0, 100)}"`);
 
     const userMsgId = `u_${Date.now()}`;
@@ -283,7 +375,9 @@ export const CommandHub: React.FC = () => {
           signal: ctrl.signal,
         });
         if (!ollamaRes.ok) {
-          throw new Error('Local Ollama did not respond. Start Ollama locally (`ollama serve`) or switch to Smart Auto-Router.');
+          throw new Error(
+            'Local Ollama did not respond. Start Ollama locally (`ollama serve`) or switch to Smart Auto-Router.'
+          );
         }
         const data = await ollamaRes.json();
         const replyText = String(data.response ?? 'No response from Ollama.');
@@ -293,10 +387,10 @@ export const CommandHub: React.FC = () => {
           text: replyText,
           timestamp: Date.now(),
           modelUsed: 'ollama/llama3.2',
-          routeReason: 'Local Offline Inference (Zero API Cost)',
+          routeReason: 'Local Offline Inference (₹0 API Cost)',
         });
         speakResponse(replyText);
-        setSubAgent('planner', 'done', 'Ollama local response complete');
+        setSubAgent('orchestrator', 'done', 'Ollama local response complete');
         setOrbState('idle');
         setIsSending(false);
         return;
@@ -330,7 +424,9 @@ export const CommandHub: React.FC = () => {
       const assistantMsgId = `a_${Date.now()}`;
       const proposals: ActionProposal[] = res.actions.map((a) => ({
         ...a,
-        status: a.requiresPermission ? 'pending' : 'approved',
+        // Safe mode asks on all actions; Fast mode still honors server-enforced requiresPermission
+        requiresPermission: safetyMode === 'safe' ? true : a.requiresPermission,
+        status: safetyMode === 'safe' || a.requiresPermission ? 'pending' : 'approved',
       }));
 
       addMessage({
@@ -360,17 +456,16 @@ export const CommandHub: React.FC = () => {
         'ROUTER',
         `${res.modelUsed} responded in ${res.latencyMs}ms (${res.usage.totalTokens} tokens) · ${res.routedIntent}`
       );
-      setSubAgent('planner', 'done', `Intent: ${res.routedIntent}`);
+      setSubAgent('orchestrator', 'done', `Intent: ${res.routedIntent}`);
       speakResponse(res.spokenSummary || res.reply);
 
-      // Auto-execute approved actions that don't require permission confirmation
       const autoActions = proposals.filter((a) => !a.requiresPermission);
       if (autoActions.length > 0) {
         for (const act of autoActions) {
-          await executeActionProposal(assistantMsgId, act);
+          await executeActionProposal(assistantMsgId, act, false);
         }
       } else if (proposals.length > 0) {
-        addLog('warn', 'GUARD', `Safe Mode paused ${proposals.length} sensitive action(s) awaiting your approval.`);
+        addLog('warn', 'GUARD', `Paused ${proposals.length} action(s) awaiting your explicit approval.`);
         setOrbState('idle');
       } else {
         setOrbState('idle');
@@ -388,7 +483,7 @@ export const CommandHub: React.FC = () => {
           timestamp: Date.now(),
         });
       }
-      setSubAgent('planner', 'halted', 'Stopped');
+      setSubAgent('orchestrator', 'halted', 'Stopped');
       setOrbState('idle');
     } finally {
       setIsSending(false);
@@ -404,10 +499,17 @@ export const CommandHub: React.FC = () => {
       return;
     }
 
+    stopSpeaking();
+
     const SpeechRecognitionCtor =
-      (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike; webkitSpeechRecognition?: new () => SpeechRecognitionLike })
-        .SpeechRecognition ||
-      (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionLike }).webkitSpeechRecognition;
+      (
+        window as unknown as {
+          SpeechRecognition?: new () => SpeechRecognitionLike;
+          webkitSpeechRecognition?: new () => SpeechRecognitionLike;
+        }
+      ).SpeechRecognition ||
+      (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionLike })
+        .webkitSpeechRecognition;
 
     if (!SpeechRecognitionCtor) {
       addLog('warn', 'VOICE', 'Web Speech Recognition is not supported in this browser. Type your command below.');
@@ -462,13 +564,13 @@ export const CommandHub: React.FC = () => {
 
   const handleScreenVisionCapture = async () => {
     if (!navigator.mediaDevices?.getDisplayMedia) {
-      addLog('warn', 'VISION', 'Screen capture API unavailable. Upload a screenshot via the attachment button instead.');
+      addLog('warn', 'VISION', 'Screen capture API unavailable on mobile browsers. Pick a screenshot or image instead.');
       fileInputRef.current?.click();
       return;
     }
 
     try {
-      addLog('info', 'VISION', 'Requesting screen frame for Live Screen Vision (OCR + AI Eyes)...');
+      addLog('info', 'VISION', 'Requesting screen frame for Live Screen Vision (OCR)...');
       const stream = await navigator.mediaDevices.getDisplayMedia({ video: true });
       const video = document.createElement('video');
       video.srcObject = stream;
@@ -531,9 +633,8 @@ export const CommandHub: React.FC = () => {
     if (macro.name.toLowerCase().includes('gaming')) {
       updateDeviceControl('volume', 85);
     }
-    if (macro.name.toLowerCase().includes('commute')) {
-      updateDeviceControl('bluetooth', true);
-      updateDeviceControl('brightness', 75);
+    if (macro.name.toLowerCase().includes('creator')) {
+      setActiveTab('content');
     }
 
     addMessage({
@@ -548,13 +649,24 @@ export const CommandHub: React.FC = () => {
 
   return (
     <div className="flex flex-col h-full min-h-0 relative">
-      {/* Top 36–40%: 3D Audio-Reactive JARVIS Voice Orb Stage */}
-      <section className="h-[34%] min-h-[205px] max-h-[290px] shrink-0 relative border-b border-white/[0.08] bg-[radial-gradient(ellipse_at_center,rgba(0,240,255,0.06)_0%,rgba(5,5,10,0)_72%)] flex flex-col">
-        {/* Compact Voice Controls Row */}
-        <div className="absolute top-3 left-4 right-4 z-10 flex items-center justify-between gap-2 pointer-events-none">
-          <div className="flex items-center gap-2 text-xs text-[#94A3B8] pointer-events-auto">
-            <span className="font-medium text-[#F8FAFC] capitalize">{persona} Persona</span>
-            <span aria-hidden="true">·</span>
+      {/* Top Stage: 3D Audio-Reactive Holographic Voice Orb */}
+      <section className="h-[31%] min-h-[190px] max-h-[260px] shrink-0 relative border-b border-white/[0.08] bg-[radial-gradient(ellipse_at_center,rgba(0,240,255,0.08)_0%,rgba(5,5,10,0)_72%)] flex flex-col">
+        {/* Compact Controls Row */}
+        <div className="absolute top-3 left-3 right-3 sm:left-4 sm:right-4 z-10 flex items-center justify-between gap-2 pointer-events-none">
+          <div className="flex items-center gap-1.5 sm:gap-2 text-xs text-[#94A3B8] pointer-events-auto">
+            <button
+              type="button"
+              onClick={() => setHistoryOpen((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border text-xs transition-colors cursor-pointer ${
+                historyOpen
+                  ? 'bg-[#00F0FF]/15 border-[#00F0FF]/45 text-[#00F0FF]'
+                  : 'bg-[#0D1117]/90 border-white/[0.1] text-[#CBD5E1] hover:border-[#00F0FF]/40'
+              }`}
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              <span>Chats ({conversations.length})</span>
+            </button>
+
             <select
               value={voiceLanguage}
               onChange={(e) => setVoiceLanguage(e.target.value as 'en-IN' | 'hi-IN' | 'en-US')}
@@ -565,20 +677,33 @@ export const CommandHub: React.FC = () => {
               <option value="hi-IN">Hindi (हिंदी)</option>
               <option value="en-US">English (US)</option>
             </select>
+            <span className="hidden md:inline text-[11px] capitalize text-[#94A3B8]">{persona}</span>
           </div>
 
-          <button
-            type="button"
-            onClick={toggleTts}
-            className="pointer-events-auto inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#0D1117]/90 border border-white/[0.1] text-xs text-[#CBD5E1] hover:border-[#00F0FF]/45 cursor-pointer"
-          >
-            {ttsEnabled ? (
-              <Volume2 className="w-3.5 h-3.5 text-[#00F0FF]" />
-            ) : (
-              <VolumeX className="w-3.5 h-3.5 text-[#94A3B8]" />
+          <div className="flex items-center gap-1.5 pointer-events-auto">
+            {isSpeaking && (
+              <button
+                type="button"
+                onClick={stopSpeaking}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#FF2A5F]/15 border border-[#FF2A5F]/45 text-xs text-[#FDA4AF] hover:bg-[#FF2A5F]/25 cursor-pointer"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                <span>Stop</span>
+              </button>
             )}
-            <span>{ttsEnabled ? 'Voice Reply On' : 'Muted'}</span>
-          </button>
+            <button
+              type="button"
+              onClick={toggleTts}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#0D1117]/90 border border-white/[0.1] text-xs text-[#CBD5E1] hover:border-[#00F0FF]/45 cursor-pointer"
+            >
+              {ttsEnabled ? (
+                <Volume2 className="w-3.5 h-3.5 text-[#00F0FF]" />
+              ) : (
+                <VolumeX className="w-3.5 h-3.5 text-[#94A3B8]" />
+              )}
+              <span className="hidden sm:inline">{ttsEnabled ? 'Voice On' : 'Muted'}</span>
+            </button>
+          </div>
         </div>
 
         <VoiceOrbCanvas
@@ -597,18 +722,122 @@ export const CommandHub: React.FC = () => {
         )}
       </section>
 
-      {/* Bottom ~62%: Rich Chat + Interactive Action Cards + Floating Command Dock */}
+      {/* Collapsible Multi-Chat History Drawer */}
+      {historyOpen && (
+        <div className="border-b border-white/[0.08] bg-[#0B0F17] px-4 py-3 space-y-2.5 shrink-0 max-h-64 overflow-y-auto">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="relative flex-1 min-w-[180px]">
+              <Search className="w-3.5 h-3.5 text-[#64748B] absolute left-2.5 top-1/2 -translate-y-1/2" />
+              <input
+                value={chatSearch}
+                onChange={(e) => setChatSearch(e.target.value)}
+                placeholder="Search conversations..."
+                className="w-full bg-[#05050A] border border-white/[0.1] rounded-lg pl-8 pr-3 py-1.5 text-xs text-[#F8FAFC] placeholder:text-[#64748B] focus:outline-none focus:border-[#00F0FF]"
+              />
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={exportActiveConversation}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs text-[#CBD5E1] cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-[#00F0FF]" />
+                <span>Export .md</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void createConversation('New Chat')}
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#00F0FF]/15 hover:bg-[#00F0FF]/25 border border-[#00F0FF]/40 text-xs font-medium text-[#00F0FF] cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>New Chat</span>
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            {filteredConversations.map((chat) => {
+              const isActive = chat.id === activeConversationId;
+              const isEditing = editingChatId === chat.id;
+              return (
+                <div
+                  key={chat.id}
+                  className={`flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg border text-xs transition-colors ${
+                    isActive
+                      ? 'bg-[#00F0FF]/10 border-[#00F0FF]/40 text-[#F8FAFC]'
+                      : 'bg-[#05050A]/60 border-white/[0.06] text-[#CBD5E1] hover:border-white/[0.16]'
+                  }`}
+                >
+                  {isEditing ? (
+                    <form
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        void renameConversation(chat.id, editingChatTitle);
+                        setEditingChatId(null);
+                      }}
+                      className="flex-1 flex items-center gap-1"
+                    >
+                      <input
+                        value={editingChatTitle}
+                        onChange={(e) => setEditingChatTitle(e.target.value)}
+                        autoFocus
+                        className="flex-1 bg-[#0D1117] border border-[#00F0FF]/50 rounded px-1.5 py-0.5 text-xs text-[#F8FAFC] focus:outline-none"
+                      />
+                      <button type="submit" className="text-[#00FF88] cursor-pointer">
+                        <Check className="w-3.5 h-3.5" />
+                      </button>
+                    </form>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => selectConversation(chat.id)}
+                      className="flex-1 text-left truncate cursor-pointer"
+                    >
+                      <div className="font-medium truncate">{chat.title}</div>
+                      <div className="text-[10px] font-mono text-[#64748B]">
+                        {chat.messages.length} msgs · {new Date(chat.updatedAt).toLocaleDateString()}
+                      </div>
+                    </button>
+                  )}
+
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setEditingChatId(chat.id);
+                        setEditingChatTitle(chat.title);
+                      }}
+                      title="Rename chat"
+                      className="p-1 text-[#64748B] hover:text-[#00F0FF] cursor-pointer"
+                    >
+                      <Edit3 className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void deleteConversation(chat.id)}
+                      title="Delete chat"
+                      className="p-1 text-[#64748B] hover:text-[#FF2A5F] cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* Bottom: Rich Chat + Safe Markdown + Action Cards + Floating Command Dock */}
       <div className="flex-1 flex flex-col min-h-0 relative">
         <div className="flex-1 overflow-y-auto px-4 sm:px-6 pt-4 pb-28 space-y-4">
           {messages.map((msg) => (
             <div
               key={msg.id}
-              className={`flex flex-col ${
-                msg.role === 'user' ? 'items-end' : 'items-start'
-              }`}
+              className={`flex flex-col ${msg.role === 'user' ? 'items-end' : 'items-start'}`}
             >
               <div
-                className={`max-w-[88%] sm:max-w-[78%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+                className={`max-w-[90%] sm:max-w-[80%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
                   msg.role === 'user'
                     ? 'bg-[#00F0FF]/12 border border-[#00F0FF]/30 text-[#F8FAFC]'
                     : msg.role === 'system'
@@ -629,11 +858,15 @@ export const CommandHub: React.FC = () => {
                   </div>
                 )}
 
-                <div className="whitespace-pre-wrap break-words">{msg.text}</div>
+                {msg.role === 'assistant' ? (
+                  <SafeMarkdown text={msg.text} />
+                ) : (
+                  <div className="whitespace-pre-wrap break-words">{msg.text}</div>
+                )}
 
-                {/* Metadata line (zero-pill discipline) */}
-                {(msg.modelUsed || msg.routeReason || msg.latencyMs) && (
-                  <div className="mt-2 pt-2 border-t border-white/[0.06] flex flex-wrap items-center gap-2 text-[11px] text-[#94A3B8] font-mono tabular-nums">
+                {/* Metadata & Utility Row */}
+                <div className="mt-2 pt-2 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#94A3B8]">
+                  <div className="flex flex-wrap items-center gap-2 font-mono tabular-nums">
                     {msg.modelUsed && <span>{msg.modelUsed}</span>}
                     {msg.latencyMs && (
                       <>
@@ -648,7 +881,38 @@ export const CommandHub: React.FC = () => {
                       </>
                     )}
                   </div>
-                )}
+
+                  {msg.role === 'assistant' && (
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => speakResponse(msg.spokenSummary || msg.text, true)}
+                        className="inline-flex items-center gap-1 hover:text-[#00F0FF] cursor-pointer"
+                        title="Read aloud"
+                      >
+                        <Volume2 className="w-3 h-3" />
+                        <span>Speak</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void navigator.clipboard.writeText(msg.text);
+                          setCopiedMsgId(msg.id);
+                          window.setTimeout(() => setCopiedMsgId(null), 1500);
+                        }}
+                        className="inline-flex items-center gap-1 hover:text-[#00F0FF] cursor-pointer"
+                        title="Copy response"
+                      >
+                        {copiedMsgId === msg.id ? (
+                          <Check className="w-3 h-3 text-[#00FF88]" />
+                        ) : (
+                          <Copy className="w-3 h-3" />
+                        )}
+                        <span>{copiedMsgId === msg.id ? 'Copied' : 'Copy'}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
 
                 {/* Grounded Web Sources */}
                 {msg.sources && msg.sources.length > 0 && (
@@ -710,7 +974,7 @@ export const CommandHub: React.FC = () => {
                             <div className="flex items-center gap-1.5 shrink-0">
                               <button
                                 type="button"
-                                onClick={() => void executeActionProposal(msg.id, action)}
+                                onClick={() => void executeActionProposal(msg.id, action, true)}
                                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#00FF88]/15 hover:bg-[#00FF88]/25 border border-[#00FF88]/40 text-[#00FF88] text-xs font-semibold cursor-pointer"
                               >
                                 <Check className="w-3.5 h-3.5" />
@@ -719,7 +983,13 @@ export const CommandHub: React.FC = () => {
                               <button
                                 type="button"
                                 onClick={() => {
-                                  updateActionStatus(msg.id, action.id, 'rejected', 'Blocked by user');
+                                  updateActionStatus(msg.id, action.id, 'rejected', 'Denied by user');
+                                  void recordAuditLog({
+                                    actionType: action.type,
+                                    target: action.label,
+                                    decision: 'rejected',
+                                    detail: action.detail,
+                                  });
                                   addLog('warn', 'GUARD', `Rejected sensitive action: ${action.label}`);
                                 }}
                                 className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg bg-[#FF2A5F]/15 hover:bg-[#FF2A5F]/25 border border-[#FF2A5F]/40 text-[#FF2A5F] text-xs font-medium cursor-pointer"
@@ -746,9 +1016,9 @@ export const CommandHub: React.FC = () => {
           ))}
 
           {isSending && (
-            <div className="flex items-center gap-2.5 text-xs text-[#C084FC] font-mono px-2">
-              <span className="w-2 h-2 rounded-full bg-[#7B2CBF] animate-ping" />
-              <span>AetherOS neural router synthesizing response...</span>
+            <div className="flex items-center gap-2.5 text-xs text-[#00F0FF] font-mono px-2">
+              <span className="w-2 h-2 rounded-full bg-[#00F0FF] animate-ping" />
+              <span>FURQUAN AI neural router synthesizing response...</span>
             </div>
           )}
 
@@ -757,7 +1027,7 @@ export const CommandHub: React.FC = () => {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-2">
               {[
                 'Mom ko Hinglish mein WhatsApp reply draft karo: 8 baje tak ghar pahunch jaunga',
-                'Build a sleek Pomodoro + Expense Tracker app in Dev Studio',
+                'Write a clean Kotlin Jetpack Compose Pomodoro screen for Android 16',
                 'Search latest breakthroughs in open-source local AI agents 2026',
                 'Turn on Do Not Disturb and lower screen brightness to 30%',
               ].map((sample) => (
@@ -778,7 +1048,6 @@ export const CommandHub: React.FC = () => {
 
         {/* Bottom Floating Command Dock */}
         <div className="absolute bottom-3 inset-x-3 sm:inset-x-6 z-20">
-          {/* Attachment Preview Strip */}
           {attachment && (
             <div className="mb-2 inline-flex items-center gap-2 px-3 py-1.5 rounded-lg cyber-glass text-xs text-[#00F0FF]">
               <Paperclip className="w-3.5 h-3.5" />
@@ -793,7 +1062,6 @@ export const CommandHub: React.FC = () => {
             </div>
           )}
 
-          {/* Quick Macro Popover */}
           {macrosOpen && (
             <div className="mb-2 w-72 rounded-xl cyber-glass p-2 shadow-2xl">
               <div className="px-2 py-1 text-[11px] font-medium text-[#94A3B8] border-b border-white/[0.06] mb-1">
@@ -820,7 +1088,6 @@ export const CommandHub: React.FC = () => {
             }}
             className="cyber-glass rounded-2xl p-2 flex items-center gap-1.5 shadow-[0_12px_40px_rgba(0,0,0,0.6)] focus-within:border-[#00F0FF]/55 transition-colors"
           >
-            {/* Glowing Mic Button */}
             <button
               type="button"
               onClick={toggleVoiceListening}
@@ -834,7 +1101,6 @@ export const CommandHub: React.FC = () => {
               {isListening ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
             </button>
 
-            {/* Screen Vision Button */}
             <button
               type="button"
               onClick={() => void handleScreenVisionCapture()}
@@ -844,7 +1110,6 @@ export const CommandHub: React.FC = () => {
               <Camera className="w-4 h-4" />
             </button>
 
-            {/* File / Document / Audio Upload */}
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
@@ -861,15 +1126,14 @@ export const CommandHub: React.FC = () => {
               className="hidden"
             />
 
-            {/* Quick Macro Shortcuts */}
             <button
               type="button"
               onClick={() => setMacrosOpen((o) => !o)}
               title="Trigger Custom Macro Shortcut"
               className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 transition-colors cursor-pointer ${
                 macrosOpen
-                  ? 'bg-[#7B2CBF]/25 text-[#E2D4F8]'
-                  : 'bg-white/[0.03] hover:bg-white/[0.08] text-[#94A3B8] hover:text-[#C084FC]'
+                  ? 'bg-[#0088FF]/25 text-[#93C5FD]'
+                  : 'bg-white/[0.03] hover:bg-white/[0.08] text-[#94A3B8] hover:text-[#00F0FF]'
               }`}
             >
               <Zap className="w-4 h-4" />
@@ -879,7 +1143,7 @@ export const CommandHub: React.FC = () => {
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              placeholder="Command AetherOS — call, automate, research, or build an app..."
+              placeholder="Ask FURQUAN AI in English, Hindi, or Hinglish..."
               className="flex-1 min-w-0 bg-transparent px-2.5 py-2 text-sm text-[#F8FAFC] placeholder:text-[#64748B] focus:outline-none"
             />
 

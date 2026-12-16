@@ -15,9 +15,9 @@ export default defineConfig(() => {
         includeAssets: ['icon.svg', 'apple-touch-icon.png', 'pwa-192x192.png', 'pwa-512x512.png', 'pwa-maskable-512x512.png'],
         manifest: {
           id: '/',
-          name: 'AetherOS — Autonomous AI OS',
-          short_name: 'AetherOS',
-          description: 'Local-first autonomous personal AI OS with 3D Voice Orb, Dev Studio, Multi-Agent Swarm, and Companion Device Bridge.',
+          name: 'FURQUAN AI — Personal AI Assistant',
+          short_name: 'FURQUAN AI',
+          description: 'Holographic personal AI OS with 10-agent orchestration, AI Web & Android Builders, Content Studio, and encrypted local memory.',
           theme_color: '#05050A',
           background_color: '#05050A',
           display: 'standalone',

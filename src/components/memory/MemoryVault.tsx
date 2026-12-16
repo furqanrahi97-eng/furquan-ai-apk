@@ -39,6 +39,7 @@ export const MemoryVault: React.FC = () => {
     addLog,
     createAbortController,
     recordUsage,
+    cloudUser,
   } = useOSStore();
 
   const [search, setSearch] = useState('');
@@ -131,7 +132,7 @@ export const MemoryVault: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `aetheros-memory-vault-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `furquan-ai-memory-vault-${new Date().toISOString().slice(0, 10)}.json`;
     a.click();
     URL.revokeObjectURL(url);
     addLog('info', 'MEMORY', 'Exported local IndexedDB Memory Vault JSON backup.');
@@ -143,7 +144,9 @@ export const MemoryVault: React.FC = () => {
         <div>
           <h1 className="text-base font-semibold text-[#F8FAFC]">Long-Term Memory Vault &amp; Media Analyzer</h1>
           <p className="text-xs text-[#94A3B8]">
-            Stored locally in IndexedDB. Automatically injected into AetherOS reasoning context.
+            {cloudUser
+              ? `Synced to Firebase Cloud (${cloudUser.email}) + cached offline in IndexedDB. Injected into FURQUAN AI reasoning context.`
+              : 'Stored locally in IndexedDB (sign in with Google in header for cross-device Firebase sync). Automatically injected into FURQUAN AI context.'}
           </p>
         </div>
 
@@ -281,7 +284,7 @@ export const MemoryVault: React.FC = () => {
                 rows={3}
                 value={content}
                 onChange={(e) => setContent(e.target.value)}
-                placeholder="What should AetherOS remember across sessions?"
+                placeholder="What should FURQUAN AI remember across sessions?"
                 className="w-full bg-[#05050A] border border-white/[0.08] rounded-xl p-3 text-xs text-[#F8FAFC]"
               />
 
@@ -290,7 +293,7 @@ export const MemoryVault: React.FC = () => {
                 className="w-full inline-flex items-center justify-center gap-1.5 py-2 rounded-xl bg-[#00F0FF] text-[#05050A] text-xs font-semibold cursor-pointer"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Save to IndexedDB</span>
+                <span>{cloudUser ? 'Save to Local + Cloud Vault' : 'Save to IndexedDB'}</span>
               </button>
             </form>
 

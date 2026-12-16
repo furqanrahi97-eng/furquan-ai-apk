@@ -3,8 +3,12 @@ import {
   Battery,
   BatteryCharging,
   ChevronDown,
+  Cloud,
+  CloudOff,
   Download,
   Laptop,
+  Loader2,
+  LogIn,
   OctagonX,
   PanelRight,
   Search,
@@ -22,7 +26,7 @@ const MODEL_OPTIONS = [
   { id: 'auto', label: 'Smart Auto-Router', sub: 'Flash-Lite / Gemini 4 Flash' },
   { id: 'gemini-4-hydrogen', label: 'Gemini 4 Flash', sub: 'Balanced reasoning & coding' },
   { id: 'gemini-3.5-flash-lite', label: 'Gemini Flash-Lite', sub: 'Ultra-low latency commands' },
-  { id: 'ollama-local', label: 'Local Ollama', sub: 'localhost:11434 offline' },
+  { id: 'ollama-local', label: 'Local Ollama', sub: 'localhost:11434 offline (₹0)' },
 ];
 
 export const TopHeader: React.FC = () => {
@@ -42,6 +46,10 @@ export const TopHeader: React.FC = () => {
     rightDrawerOpen,
     toggleRightDrawer,
     setActiveTab,
+    cloudUser,
+    cloudSyncing,
+    signInWithGoogle,
+    syncCloudNow,
   } = useOSStore();
 
   const isOnline = useOnlineStatus();
@@ -53,28 +61,28 @@ export const TopHeader: React.FC = () => {
 
   return (
     <>
-      <header className="h-[60px] shrink-0 cyber-glass border-x-0 border-t-0 px-3 sm:px-5 flex items-center justify-between gap-3 z-30">
-        {/* Left: Brand + Active Mode Toggle */}
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="h-[60px] shrink-0 cyber-glass border-x-0 border-t-0 px-3 sm:px-5 flex items-center justify-between gap-2.5 z-30">
+        {/* Left: FURQUAN AI Brand + Active Mode Toggle */}
+        <div className="flex items-center gap-2.5 min-w-0">
           <button
             type="button"
             onClick={() => setActiveTab('command')}
-            className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF] rounded-lg"
+            className="flex items-center gap-2.5 text-left whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#00F0FF] rounded-lg cursor-pointer"
           >
-            <span className="w-8 h-8 rounded-lg bg-[#05050A] border border-[#00F0FF]/40 flex items-center justify-center shadow-[0_0_16px_rgba(0,240,255,0.2)]">
+            <span className="w-8 h-8 rounded-lg bg-[#05050A] border border-[#00F0FF]/45 flex items-center justify-center shadow-[0_0_16px_rgba(0,240,255,0.22)]">
               <svg viewBox="0 0 32 32" className="w-5 h-5" fill="none">
-                <circle cx="16" cy="16" r="11" stroke="#00F0FF" strokeWidth="1.8" strokeOpacity="0.85" />
-                <ellipse cx="16" cy="16" rx="12" ry="4.5" transform="rotate(-28 16 16)" stroke="#7B2CBF" strokeWidth="1.4" />
+                <circle cx="16" cy="16" r="11" stroke="#00F0FF" strokeWidth="1.8" strokeOpacity="0.9" />
+                <ellipse cx="16" cy="16" rx="12" ry="4.5" transform="rotate(-28 16 16)" stroke="#0088FF" strokeWidth="1.5" />
                 <circle cx="16" cy="16" r="3.2" fill="#00F0FF" />
               </svg>
             </span>
-            <span className="text-[15px] font-bold tracking-tight text-[#F8FAFC]">AetherOS</span>
+            <span className="text-[15px] font-bold tracking-tight text-[#F8FAFC]">FURQUAN AI</span>
           </button>
 
           <button
             type="button"
             onClick={toggleSafetyMode}
-            title="Toggle between Safe Mode (Ask Before Action) and Full Autonomous Mode"
+            title="Toggle between Safe Mode (Ask Before Action) and Fast Mode (Sensitive actions still require approval)"
             className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
               safetyMode === 'autonomous'
                 ? 'bg-[#00F0FF]/10 border-[#00F0FF]/40 text-[#00F0FF]'
@@ -86,16 +94,16 @@ export const TopHeader: React.FC = () => {
             ) : (
               <Shield className="w-3.5 h-3.5" />
             )}
-            <span>{safetyMode === 'autonomous' ? 'Autonomous' : 'Safe Mode'}</span>
+            <span>{safetyMode === 'autonomous' ? 'Fast Mode' : 'Safe Mode'}</span>
           </button>
         </div>
 
-        {/* Center: Live Companion Bridge Telemetry */}
+        {/* Center: Live Companion Bridge & Online Telemetry */}
         <button
           type="button"
           onClick={() => setActiveTab('device')}
-          className="hidden lg:flex items-center gap-4 px-3.5 py-1.5 rounded-lg bg-[#05050A]/70 border border-white/[0.08] hover:border-[#00F0FF]/40 transition-colors text-xs text-[#94A3B8] whitespace-nowrap cursor-pointer"
-          title="Open Device Remote & Companion Bridge"
+          className="hidden lg:flex items-center gap-3.5 px-3.5 py-1.5 rounded-lg bg-[#05050A]/70 border border-white/[0.08] hover:border-[#00F0FF]/40 transition-colors text-xs text-[#94A3B8] whitespace-nowrap cursor-pointer"
+          title="Open Device & Android Control"
         >
           <span className="flex items-center gap-1.5">
             <span
@@ -105,7 +113,7 @@ export const TopHeader: React.FC = () => {
             />
             <Smartphone className="w-3.5 h-3.5 text-[#94A3B8]" />
             <span className={phoneConnected ? 'text-[#F8FAFC]' : 'text-[#94A3B8]'}>
-              {phoneConnected ? 'Phone Connected' : 'Phone Standby'}
+              {phoneConnected ? 'Phone Live' : 'Phone Standby'}
             </span>
           </span>
 
@@ -119,7 +127,7 @@ export const TopHeader: React.FC = () => {
             />
             <Laptop className="w-3.5 h-3.5 text-[#94A3B8]" />
             <span className={laptopConnected ? 'text-[#F8FAFC]' : 'text-[#94A3B8]'}>
-              {laptopConnected ? 'Laptop Connected' : 'Laptop Standby'}
+              {laptopConnected ? 'Laptop Live' : 'Laptop Standby'}
             </span>
           </span>
 
@@ -144,8 +152,37 @@ export const TopHeader: React.FC = () => {
           </span>
         </button>
 
-        {/* Right: Quick Search, Model Switcher, PWA Install, Kill Switch, Drawer, Avatar & Settings */}
-        <div className="flex items-center gap-2 shrink-0">
+        {/* Right: Quick Search, Cloud Sync / Google Sign-In, Model Switcher, PWA Install, Kill Switch, Drawer, Avatar */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          {/* Firebase Cloud Sync / Google Sign-In */}
+          {cloudUser ? (
+            <button
+              type="button"
+              onClick={() => void syncCloudNow()}
+              title={`Firebase Cloud Sync active for ${cloudUser.email || cloudUser.displayName}. Click to sync now.`}
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 h-9 rounded-lg bg-[#00FF88]/10 border border-[#00FF88]/35 text-[#00FF88] hover:bg-[#00FF88]/20 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer"
+            >
+              {cloudSyncing ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : isOnline ? (
+                <Cloud className="w-3.5 h-3.5" />
+              ) : (
+                <CloudOff className="w-3.5 h-3.5 text-[#FFB800]" />
+              )}
+              <span className="hidden 2xl:inline">{cloudSyncing ? 'Syncing' : 'Cloud Sync'}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => void signInWithGoogle()}
+              title="Sign in with Google to sync memories, chats, and content plans via Firebase Firestore"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 h-9 rounded-lg bg-[#0088FF]/12 border border-[#0088FF]/40 text-[#93C5FD] hover:bg-[#0088FF]/20 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              <span>Cloud Sign-In</span>
+            </button>
+          )}
+
           {/* Ctrl+K Spotlight Quick Launcher */}
           <button
             type="button"
@@ -163,9 +200,9 @@ export const TopHeader: React.FC = () => {
             <button
               type="button"
               onClick={() => setModelOpen((o) => !o)}
-              className="hidden md:flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#0D1117] border border-white/[0.08] hover:border-[#00F0FF]/45 text-xs font-medium text-[#F8FAFC] transition-colors whitespace-nowrap cursor-pointer"
+              className="hidden md:flex items-center gap-2 px-3 h-9 rounded-lg bg-[#0D1117] border border-white/[0.08] hover:border-[#00F0FF]/45 text-xs font-medium text-[#F8FAFC] transition-colors whitespace-nowrap cursor-pointer"
             >
-              <span className="max-w-[132px] truncate">{currentModel.label}</span>
+              <span className="max-w-[124px] truncate">{currentModel.label}</span>
               <ChevronDown className="w-3.5 h-3.5 text-[#94A3B8]" />
             </button>
 
@@ -204,10 +241,10 @@ export const TopHeader: React.FC = () => {
             <button
               type="button"
               onClick={() => (isInstallable ? install() : setShowIOSGuide(true))}
-              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#00F0FF]/10 border border-[#00F0FF]/35 text-[#00F0FF] hover:bg-[#00F0FF]/20 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer"
+              className="hidden sm:inline-flex items-center gap-1.5 px-2.5 h-9 rounded-lg bg-[#00F0FF]/10 border border-[#00F0FF]/35 text-[#00F0FF] hover:bg-[#00F0FF]/20 text-xs font-medium transition-colors whitespace-nowrap cursor-pointer"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>Install App</span>
+              <span className="hidden xl:inline">Install App</span>
             </button>
           )}
 
@@ -215,11 +252,11 @@ export const TopHeader: React.FC = () => {
           <button
             type="button"
             onClick={triggerKillSwitch}
-            title="Emergency Kill Switch — Immediately stop all running agents, voice, and bridge commands"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#FF2A5F]/15 hover:bg-[#FF2A5F] border border-[#FF2A5F]/55 text-[#FF2A5F] hover:text-white text-xs font-semibold transition-all whitespace-nowrap cursor-pointer shadow-[0_0_16px_rgba(255,42,95,0.2)]"
+            title="Emergency Kill Switch — Immediately stop all 10 agents, voice, and bridge commands"
+            className="inline-flex items-center gap-1.5 px-2.5 sm:px-3 h-9 rounded-lg bg-[#FF2A5F]/15 hover:bg-[#FF2A5F] border border-[#FF2A5F]/55 text-[#FF2A5F] hover:text-white text-xs font-semibold transition-all whitespace-nowrap cursor-pointer shadow-[0_0_16px_rgba(255,42,95,0.2)]"
           >
             <OctagonX className="w-3.5 h-3.5" />
-            <span>Kill Switch</span>
+            <span className="hidden xs:inline sm:inline">Kill Switch</span>
           </button>
 
           {/* Toggle Activity Terminal */}
@@ -241,8 +278,8 @@ export const TopHeader: React.FC = () => {
           <button
             type="button"
             onClick={() => setSettingsOpen(true)}
-            aria-label="Open profile and OS settings"
-            title={`${startupProfile.displayName || 'Owner'} · Settings & Identity`}
+            aria-label="Open FURQUAN AI settings and cloud sync"
+            title={`${startupProfile.displayName || 'Furquan Rahi'} · Settings & Cloud Sync`}
             className="inline-flex items-center justify-center w-9 h-9 rounded-lg bg-[#0D1117] border border-white/[0.08] hover:border-[#00F0FF]/55 overflow-hidden transition-colors cursor-pointer shrink-0"
           >
             {startupProfile.photoUrl ? (
@@ -263,7 +300,7 @@ export const TopHeader: React.FC = () => {
       {showIOSGuide && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4">
           <div className="w-full max-w-sm rounded-2xl cyber-glass p-6">
-            <h3 className="text-base font-semibold text-[#F8FAFC]">Install AetherOS on iPhone / iPad</h3>
+            <h3 className="text-base font-semibold text-[#F8FAFC]">Install FURQUAN AI on iPhone / iPad</h3>
             <p className="mt-2 text-sm text-[#94A3B8] leading-relaxed">
               1. Tap the <strong className="text-[#F8FAFC]">Share</strong> icon in Safari&apos;s toolbar.
               <br />

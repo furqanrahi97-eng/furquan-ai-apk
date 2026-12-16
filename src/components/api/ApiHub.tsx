@@ -170,36 +170,56 @@ export const ApiHub: React.FC = () => {
 
         {/* Multi-Provider Hub (Built-in Gemini + Companion Local Encrypted Providers) */}
         <section className="space-y-3">
-          <h2 className="text-sm font-semibold text-[#F8FAFC]">Multi-Provider Routing Registry</h2>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="text-sm font-semibold text-[#F8FAFC]">Multi-Provider Routing Registry</h2>
+            <span className="text-[11px] text-[#94A3B8]">
+              Transparent pricing: built-in Gemini is quota-limited (not unlimited free); local Ollama is ₹0 offline.
+            </span>
+          </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-            {providers.map((prov) => (
-              <div key={prov.id} className="cyber-panel rounded-2xl p-4 space-y-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-sm font-semibold text-[#F8FAFC]">{prov.name}</div>
-                    <div className="text-[11px] font-mono text-[#94A3B8] mt-0.5">
-                      {prov.defaultModel} · ${prov.costPer1MTokens.toFixed(2)} / 1M tokens
-                    </div>
-                  </div>
-                  <span
-                    className={`text-[11px] font-mono ${
-                      prov.category === 'managed' || prov.hasLocalCredential || prov.category === 'local'
-                        ? 'text-[#00FF88]'
-                        : 'text-[#64748B]'
-                    }`}
-                  >
-                    {prov.category === 'managed'
-                      ? 'Built-in Active'
-                      : prov.category === 'local'
-                        ? 'Local Endpoint'
-                        : prov.hasLocalCredential
-                          ? 'Encrypted in Vault'
-                          : 'Standby'}
-                  </span>
-                </div>
+            {providers.map((prov) => {
+              const tierLabel =
+                prov.pricingTier === 'local'
+                  ? 'Free Local (₹0)'
+                  : prov.pricingTier === 'paid'
+                    ? 'Paid API'
+                    : 'Quota-Limited Free / Paid';
+              const tierColor =
+                prov.pricingTier === 'local'
+                  ? 'text-[#00FF88]'
+                  : prov.pricingTier === 'paid'
+                    ? 'text-[#FFB800]'
+                    : 'text-[#00F0FF]';
 
-                <p className="text-xs text-[#94A3B8] leading-relaxed">{prov.notes}</p>
+              return (
+                <div key={prov.id} className="cyber-panel rounded-2xl p-4 space-y-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="text-sm font-semibold text-[#F8FAFC]">{prov.name}</div>
+                      <div className="text-[11px] font-mono text-[#94A3B8] mt-0.5">
+                        {prov.defaultModel} · ${prov.costPer1MTokens.toFixed(2)} / 1M ·{' '}
+                        <span className={tierColor}>{tierLabel}</span>
+                      </div>
+                    </div>
+                    <span
+                      className={`text-[11px] font-mono shrink-0 ${
+                        prov.category === 'managed' || prov.hasLocalCredential || prov.category === 'local'
+                          ? 'text-[#00FF88]'
+                          : 'text-[#64748B]'
+                      }`}
+                    >
+                      {prov.category === 'managed'
+                        ? 'Built-in Active'
+                        : prov.category === 'local'
+                          ? 'Local Endpoint'
+                          : prov.hasLocalCredential
+                            ? 'Encrypted in Vault'
+                            : 'Standby'}
+                    </span>
+                  </div>
+
+                  <p className="text-xs text-[#94A3B8] leading-relaxed">{prov.notes}</p>
 
                 {/* Built-in Gemini never asks for an API key; external companion providers allow local AES-GCM vault storage */}
                 {prov.category === 'cloud' && (
@@ -239,8 +259,9 @@ export const ApiHub: React.FC = () => {
                     )}
                   </div>
                 )}
-              </div>
-            ))}
+                </div>
+              );
+            })}
           </div>
         </section>
 

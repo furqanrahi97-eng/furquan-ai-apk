@@ -86,12 +86,12 @@ export const StartupSplash: React.FC = () => {
 
   const statusStage =
     progress < 35
-      ? 'Initializing Neural Core'
+      ? 'Initializing FURQUAN AI Core'
       : progress < 72
-        ? 'Mounting Local Encrypted Vault'
+        ? 'Mounting Local & Cloud Vault'
         : progress < 100
-          ? 'Syncing Companion Bridge'
-          : 'AetherOS Ready';
+          ? 'Spinning Up 10 Specialized Agents'
+          : 'FURQUAN AI Online';
 
   return (
     <motion.div
@@ -100,21 +100,21 @@ export const StartupSplash: React.FC = () => {
       transition={{ duration: 0.36, ease: [0.16, 1, 0.3, 1] }}
       className="fixed inset-0 z-50 flex flex-col items-center justify-center bg-[var(--bg-primary)] px-6 overflow-hidden select-none"
       role="dialog"
-      aria-label="AetherOS Startup Screen"
+      aria-label="FURQUAN AI Startup Screen"
     >
-      {/* Subtle Ambient Cyber Aura */}
+      {/* Subtle Ambient Electric Blue & Cyan Aura */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_42%,rgba(0,240,255,0.14)_0%,rgba(123,44,191,0.08)_34%,rgba(5,5,10,0)_68%)]"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_50%_42%,rgba(0,240,255,0.16)_0%,rgba(0,136,255,0.1)_36%,rgba(5,5,10,0)_68%)]"
       />
 
-      {/* Top Subtle Brand Bar */}
+      {/* Top Brand Bar */}
       <div className="absolute top-6 inset-x-6 flex items-center justify-between text-xs text-[#94A3B8]">
-        <div className="flex items-center gap-2 font-semibold text-[#F8FAFC] tracking-tight">
-          <span className="w-6 h-6 rounded-md bg-[#0D1117] border border-[#00F0FF]/40 flex items-center justify-center">
+        <div className="flex items-center gap-2 font-bold text-[#F8FAFC] tracking-tight">
+          <span className="w-6 h-6 rounded-md bg-[#0D1117] border border-[#00F0FF]/45 flex items-center justify-center shadow-[0_0_12px_rgba(0,240,255,0.25)]">
             <span className="w-2 h-2 rounded-full bg-[#00F0FF]" />
           </span>
-          <span>AetherOS</span>
+          <span>FURQUAN AI</span>
         </div>
 
         <button
@@ -122,7 +122,7 @@ export const StartupSplash: React.FC = () => {
           onClick={dismissSplash}
           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0D1117]/85 border border-white/[0.1] hover:border-[#00F0FF]/50 text-xs font-medium text-[#CBD5E1] hover:text-[#00F0FF] transition-colors cursor-pointer"
         >
-          <span>Enter OS</span>
+          <span>Enter Workspace</span>
           <ArrowRight className="w-3.5 h-3.5" />
         </button>
       </div>
@@ -149,12 +149,12 @@ export const StartupSplash: React.FC = () => {
               r="112"
               stroke="#00F0FF"
               strokeWidth="1.75"
-              strokeOpacity="0.65"
+              strokeOpacity="0.7"
               strokeDasharray="68 24 18 24"
             />
           </motion.svg>
 
-          {/* Counter-Rotating Neon Violet Ring */}
+          {/* Counter-Rotating Electric Blue Ring */}
           <motion.svg
             viewBox="0 0 240 240"
             className="absolute inset-2 w-[calc(100%-16px)] h-[calc(100%-16px)] pointer-events-none"
@@ -166,19 +166,19 @@ export const StartupSplash: React.FC = () => {
               cx="120"
               cy="120"
               r="108"
-              stroke="#7B2CBF"
+              stroke="#0088FF"
               strokeWidth="2"
-              strokeOpacity="0.7"
+              strokeOpacity="0.75"
               strokeDasharray="44 36"
             />
           </motion.svg>
 
           {/* Portrait Container */}
-          <div className="relative w-40 h-40 sm:w-48 sm:h-48 rounded-full overflow-hidden border-2 border-[#00F0FF]/60 shadow-[0_0_48px_rgba(0,240,255,0.28)] bg-[#0D1117]">
+          <div className="relative w-40 h-40 sm:w-48 sm:h-48 rounded-full overflow-hidden border-2 border-[#00F0FF]/65 shadow-[0_0_52px_rgba(0,240,255,0.3)] bg-[#0D1117]">
             {startupProfile.photoUrl && !imgFailed ? (
               <img
                 src={startupProfile.photoUrl}
-                alt={startupProfile.displayName || 'AetherOS Owner'}
+                alt={startupProfile.displayName || 'Furquan Rahi'}
                 referrerPolicy="no-referrer"
                 onError={() => setImgFailed(true)}
                 className="w-full h-full object-cover object-top"
@@ -186,7 +186,7 @@ export const StartupSplash: React.FC = () => {
             ) : (
               <div className="w-full h-full flex flex-col items-center justify-center bg-[radial-gradient(circle_at_center,rgba(0,240,255,0.18),rgba(13,17,23,1))]">
                 <span className="text-4xl font-bold text-[#00F0FF] tracking-tight">
-                  {(startupProfile.displayName || 'A')[0].toUpperCase()}
+                  {(startupProfile.displayName || 'F')[0].toUpperCase()}
                 </span>
               </div>
             )}
@@ -237,7 +237,7 @@ export const StartupSplash: React.FC = () => {
         >
           <div className="h-1.5 w-full rounded-full bg-white/[0.08] overflow-hidden">
             <div
-              className="h-full w-full origin-left rounded-full bg-gradient-to-r from-[#00F0FF] via-[#7B2CBF] to-[#00FF88] transition-transform duration-75"
+              className="h-full w-full origin-left rounded-full bg-gradient-to-r from-[#00F0FF] via-[#0088FF] to-[#00FF88] transition-transform duration-75"
               style={{ transform: `scaleX(${progress / 100})` }}
             />
           </div>

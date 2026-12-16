@@ -3,6 +3,7 @@ export type NavTab =
   | 'device'
   | 'studio'
   | 'swarm'
+  | 'content'
   | 'memory'
   | 'api';
 
@@ -12,12 +13,24 @@ export type OrbState = 'idle' | 'listening' | 'thinking' | 'executing' | 'error'
 
 export type PersonaId = 'jarvis' | 'boss' | 'coder' | 'tutor';
 
-export type SubAgentRole = 'planner' | 'researcher' | 'coder' | 'executor';
+export type SubAgentRole =
+  | 'orchestrator'
+  | 'task_planner'
+  | 'research'
+  | 'browser_research'
+  | 'coding'
+  | 'web_builder'
+  | 'android_dev'
+  | 'file_assistant'
+  | 'content_creator'
+  | 'qa_agent';
 
 export interface SubAgentState {
   role: SubAgentRole;
   name: string;
-  status: 'idle' | 'working' | 'done' | 'halted';
+  shortName: string;
+  specialty: string;
+  status: 'idle' | 'working' | 'done' | 'halted' | 'error';
   task: string;
   updatedAt: number;
 }
@@ -54,12 +67,29 @@ export interface ChatMessage {
   attachmentPreview?: string;
 }
 
+export interface ConversationThread {
+  id: string;
+  title: string;
+  messages: ChatMessage[];
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface TerminalLog {
   id: string;
   timestamp: string;
   level: 'info' | 'success' | 'warn' | 'error' | 'agent';
   source: string;
   message: string;
+}
+
+export interface AuditLogEntry {
+  id: string;
+  timestamp: number;
+  actionType: string;
+  target: string;
+  decision: 'approved' | 'rejected' | 'blocked' | 'kill_switch';
+  detail: string;
 }
 
 export interface DeviceContact {
@@ -105,6 +135,37 @@ export interface DevProject {
   updatedAt: number;
 }
 
+export interface AndroidProject {
+  id: string;
+  projectName: string;
+  packageName: string;
+  minSdk: number;
+  targetSdk: number;
+  summary: string;
+  buildNotes: string;
+  files: DevFile[];
+  updatedAt: number;
+}
+
+export interface ContentProject {
+  id: string;
+  title: string;
+  format: 'shorts' | 'reels' | 'youtube' | 'post';
+  language: 'hinglish' | 'hindi' | 'english';
+  topic: string;
+  hook: string;
+  script: string;
+  voiceoverText: string;
+  videoPrompt: string;
+  imagePrompt: string;
+  caption: string;
+  hashtags: string[];
+  scheduledDate: string;
+  approvalStatus: 'draft' | 'approved' | 'exported';
+  createdAt: number;
+  updatedAt: number;
+}
+
 export interface MemoryItem {
   id: string;
   category: 'preference' | 'contact' | 'coding' | 'project' | 'document' | 'mission';
@@ -147,6 +208,7 @@ export interface ProviderProfile {
   id: string;
   name: string;
   category: 'managed' | 'cloud' | 'local';
+  pricingTier: 'free' | 'quota' | 'paid' | 'local';
   defaultModel: string;
   endpoint: string;
   costPer1MTokens: number;
@@ -162,6 +224,17 @@ export interface SwarmStepOutput {
   output: string;
   sources?: ChatSource[];
   latencyMs?: number;
+  errorMessage?: string;
+}
+
+export interface SwarmExecutionRecord {
+  id: string;
+  goal: string;
+  preset: string;
+  steps: SwarmStepOutput[];
+  approvalStatus: 'pending' | 'approved' | 'rejected';
+  createdAt: number;
+  completedAt?: number;
 }
 
 export interface StartupProfile {
@@ -170,4 +243,3 @@ export interface StartupProfile {
   greetingLine: string;
   splashEnabled: boolean;
 }
-

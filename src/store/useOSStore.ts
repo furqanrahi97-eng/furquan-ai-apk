@@ -1,7 +1,10 @@
 import { create } from 'zustand';
 import type {
   ActionProposal,
+  AuditLogEntry,
   ChatMessage,
+  ContentProject,
+  ConversationThread,
   DeviceContact,
   DevFile,
   DevProject,
@@ -18,6 +21,7 @@ import type {
   StartupProfile,
   SubAgentRole,
   SubAgentState,
+  SwarmExecutionRecord,
   TerminalLog,
   UsageRecord,
 } from '../types/os';
@@ -25,8 +29,32 @@ import { vaultDb, listStoredSecretIds } from '../services/vaultDb';
 import { bridgeClient } from '../services/bridgeClient';
 import { DEFAULT_STARTUP_PHOTO } from '../services/imageUtils';
 import { playKillSwitchTone } from '../services/soundFx';
+import {
+  deleteContentProjectFromCloud,
+  deleteConversationFromCloud,
+  deleteMemoryFromCloud,
+  ensureUserProfileDoc,
+  pullCloudVault,
+  signInWithGoogleAccount,
+  signOutGoogleAccount,
+  syncAuditLogToCloud,
+  syncContentProjectToCloud,
+  syncConversationHeaderToCloud,
+  syncMemoryToCloud,
+  syncMessageToCloud,
+  updateContentStatusInCloud,
+} from '../services/cloudSync';
+
+export interface CloudUser {
+  uid: string;
+  displayName: string;
+  email: string;
+  photoURL: string;
+  emailVerified: boolean;
+}
 
 const STARTUP_PROFILE_KEY = 'aetheros_startup_profile_v1';
+const TTS_VOICE_KEY = 'furquan_ai_tts_voice_v1';
 
 const DEFAULT_STARTUP_PROFILE: StartupProfile = {
   photoUrl: DEFAULT_STARTUP_PHOTO,
@@ -61,7 +89,40 @@ function saveStartupProfile(profile: StartupProfile) {
   }
 }
 
+function loadSavedVoiceName(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return window.localStorage.getItem(TTS_VOICE_KEY) ?? '';
+  } catch {
+    return '';
+  }
+}
+
 const initialStartupProfile = loadInitialStartupProfile();
+
+function makeWelcomeMessage(): ChatMessage {
+  return {
+    id: `welcome_${Date.now()}`,
+    role: 'assistant',
+    text: 'FURQUAN AI is online. Speak to the Voice Orb or type any command below — I support English, Hindi, and Hinglish, multi-chat history, Markdown code blocks, 10 specialized AI agents, live Web & Native Android Kotlin builders, Content Studio, Screen Vision, and explicit permission guardrails.',
+    timestamp: Date.now(),
+    modelUsed: 'gemini-4-hydrogen',
+    routeReason: 'FURQUAN AI v2.5 · Local IndexedDB Vault active',
+  };
+}
+
+const INITIAL_THREAD_ID = 'chat_default_main';
+
+function makeDefaultConversation(): ConversationThread {
+  const now = Date.now();
+  return {
+    id: INITIAL_THREAD_ID,
+    title: 'Main Command Session',
+    messages: [makeWelcomeMessage()],
+    createdAt: now,
+    updatedAt: now,
+  };
+}
 
 const DEFAULT_STARTER_FILES: DevFile[] = [
   {
@@ -79,7 +140,7 @@ const DEFAULT_STARTER_FILES: DevFile[] = [
   <main class="shell">
     <header class="top">
       <div>
-        <p class="kicker">Focus Workspace</p>
+        <p class="kicker">FURQUAN AI Focus Workspace</p>
         <h1>PulseTask</h1>
       </div>
       <div class="timer-box">
@@ -156,7 +217,7 @@ input {
   cursor: pointer;
 }
 .btn-secondary {
-  background: #7b2cbf;
+  background: #0088ff;
   color: #fff;
   border: none;
   border-radius: 10px;
@@ -193,8 +254,8 @@ input {
     path: 'app.js',
     language: 'javascript',
     content: `const tasks = [
-  { id: 1, text: "Review Android Bridge permissions", done: true },
-  { id: 2, text: "Deploy AetherOS Dev Studio prototype", done: false },
+  { id: 1, text: "Review Android 16 permissions in FURQUAN AI", done: true },
+  { id: 2, text: "Ship FURQUAN AI Studio prototype", done: false },
 ];
 
 let secondsLeft = 25 * 60;
@@ -289,7 +350,7 @@ const INITIAL_MEMORIES: MemoryItem[] = [
     id: 'mem_1',
     category: 'preference',
     title: 'Voice & Language Preference',
-    content: 'Prefers concise replies in English or Hinglish. Always confirm before making phone calls or sending WhatsApp messages in Safe Mode.',
+    content: 'Prefers concise replies in English, Hindi, or Hinglish. Always ask for confirmation before making phone calls, sending messages, or publishing content.',
     tags: ['voice', 'hinglish', 'safety'],
     createdAt: Date.now() - 86400000 * 2,
   },
@@ -297,8 +358,8 @@ const INITIAL_MEMORIES: MemoryItem[] = [
     id: 'mem_2',
     category: 'coding',
     title: 'Default Engineering Stack',
-    content: 'TypeScript, React, Tailwind CSS, Node.js, and Python for automation scripts. Clean dark UI with high contrast.',
-    tags: ['typescript', 'react', 'architecture'],
+    content: 'TypeScript, React, Tailwind CSS, Node.js, Kotlin Jetpack Compose (Android 16), and Python automation scripts.',
+    tags: ['typescript', 'react', 'android'],
     createdAt: Date.now() - 86400000,
   },
 ];
@@ -308,7 +369,7 @@ const INITIAL_ROUTINES: ScheduledRoutine[] = [
     id: 'rt_1',
     name: 'Morning Briefing',
     schedule: 'Daily · 07:00',
-    command: 'Summarize today’s top tech headlines, weather outlook, and check my pending tasks.',
+    command: 'Summarize today’s top tech headlines, AI news, and check my pending tasks.',
     enabled: true,
   },
   {
@@ -325,114 +386,136 @@ const INITIAL_MACROS: MacroSequence[] = [
     id: 'mac_1',
     name: 'Gaming Mode',
     description: 'Mute notifications, enable DND, and boost media volume to 85%.',
-    steps: ['Enable DND', 'Set Volume 85%', 'Optimize Laptop Focus'],
+    steps: ['Enable DND', 'Set Volume 85%', 'Optimize Focus'],
   },
   {
     id: 'mac_2',
     name: 'Deep Work Sprint',
-    description: 'Silence phone alerts, sync workspace notes, and open Dev Studio.',
-    steps: ['Enable DND', 'Open Dev Studio', 'Start 25m Focus Sprint'],
+    description: 'Silence phone alerts, sync workspace notes, and open Web & Android Builder.',
+    steps: ['Enable DND', 'Open App Studio', 'Start 25m Focus Sprint'],
   },
   {
     id: 'mac_3',
-    name: 'Commute Ready',
-    description: 'Enable Bluetooth, set brightness to 75%, and prepare voice hands-free mode.',
-    steps: ['Enable Bluetooth', 'Set Brightness 75%', 'Activate Hands-Free Voice'],
+    name: 'Creator Launch Prep',
+    description: 'Open Content Studio, prep TTS narration, and review scheduled posts.',
+    steps: ['Open Content Studio', 'Load Script Queue', 'Review Approval Gate'],
   },
 ];
 
 const INITIAL_PROVIDERS: ProviderProfile[] = [
   {
     id: 'gemini-managed',
-    name: 'Google Gemini (Built-in Engine)',
+    name: 'Google Gemini (Built-in Server Engine)',
     category: 'managed',
+    pricingTier: 'quota',
     defaultModel: 'gemini-4-hydrogen',
     endpoint: '/api/ai/*',
     costPer1MTokens: 0.35,
     enabled: true,
     hasLocalCredential: true,
-    notes: 'Automatically active via server-side proxy. Powers Smart Auto-Router, Vision, Dev Studio, and Google Search Research.',
+    notes: 'Free-tier quota eligible via server-side GEMINI_API_KEY (not unlimited; subject to Google AI Studio rate/quota limits). Never exposed in browser bundle.',
   },
   {
     id: 'ollama',
-    name: 'Local Ollama',
+    name: 'Local Ollama (Zero-Cost Offline)',
     category: 'local',
+    pricingTier: 'local',
     defaultModel: 'llama3.2:latest',
     endpoint: 'http://localhost:11434',
     costPer1MTokens: 0,
     enabled: true,
-    notes: '100% offline local inference on your laptop GPU/CPU with zero API cost.',
-  },
-  {
-    id: 'openai',
-    name: 'OpenAI',
-    category: 'cloud',
-    defaultModel: 'gpt-4o',
-    endpoint: 'https://api.openai.com/v1',
-    costPer1MTokens: 2.5,
-    enabled: false,
-    notes: 'Optional local AES-GCM encrypted key for custom OpenAI-compatible bridge routing.',
-  },
-  {
-    id: 'anthropic',
-    name: 'Anthropic Claude',
-    category: 'cloud',
-    defaultModel: 'claude-3-7-sonnet',
-    endpoint: 'https://api.anthropic.com/v1',
-    costPer1MTokens: 3.0,
-    enabled: false,
-    notes: 'Optional local encrypted key for heavy coding route via companion bridge.',
+    notes: '₹0 offline local inference on your laptop GPU/CPU. Requires Ollama running locally with CORS enabled.',
   },
   {
     id: 'groq',
-    name: 'Groq LPU',
+    name: 'Groq LPU (Quota-Limited Free Tier / Paid)',
     category: 'cloud',
+    pricingTier: 'quota',
     defaultModel: 'llama-3.3-70b-versatile',
     endpoint: 'https://api.groq.com/openai/v1',
     costPer1MTokens: 0.59,
     enabled: false,
-    notes: 'Ultra-low-latency fast command route.',
-  },
-  {
-    id: 'deepseek',
-    name: 'DeepSeek',
-    category: 'cloud',
-    defaultModel: 'deepseek-reasoner',
-    endpoint: 'https://api.deepseek.com/v1',
-    costPer1MTokens: 0.55,
-    enabled: false,
-    notes: 'Cost-efficient reasoning and code synthesis route.',
-  },
-  {
-    id: 'mistral',
-    name: 'Mistral AI',
-    category: 'cloud',
-    defaultModel: 'mistral-large-latest',
-    endpoint: 'https://api.mistral.ai/v1',
-    costPer1MTokens: 2.0,
-    enabled: false,
-    notes: 'European multilingual and coding models.',
-  },
-  {
-    id: 'perplexity',
-    name: 'Perplexity Sonar',
-    category: 'cloud',
-    defaultModel: 'sonar-pro',
-    endpoint: 'https://api.perplexity.ai',
-    costPer1MTokens: 3.0,
-    enabled: false,
-    notes: 'Web-grounded search synthesis provider.',
+    notes: 'Free developer tier has daily rate limits; paid tiers bill per token. Stored encrypted locally in AES-GCM vault.',
   },
   {
     id: 'openrouter',
-    name: 'OpenRouter',
+    name: 'OpenRouter (Free Models + Paid Gateway)',
     category: 'cloud',
+    pricingTier: 'quota',
     defaultModel: 'openrouter/auto',
     endpoint: 'https://openrouter.ai/api/v1',
     costPer1MTokens: 1.0,
     enabled: false,
-    notes: 'Unified gateway for 200+ open and frontier models.',
+    notes: 'Supports select rate-limited free models and paid frontier models via unified OpenAI-compatible API.',
   },
+  {
+    id: 'openai',
+    name: 'OpenAI (Paid API)',
+    category: 'cloud',
+    pricingTier: 'paid',
+    defaultModel: 'gpt-4o',
+    endpoint: 'https://api.openai.com/v1',
+    costPer1MTokens: 2.5,
+    enabled: false,
+    notes: 'Paid billing required on OpenAI platform. Optional local AES-256-GCM key for custom bridge routing.',
+  },
+  {
+    id: 'anthropic',
+    name: 'Anthropic Claude (Paid API)',
+    category: 'cloud',
+    pricingTier: 'paid',
+    defaultModel: 'claude-3-7-sonnet',
+    endpoint: 'https://api.anthropic.com/v1',
+    costPer1MTokens: 3.0,
+    enabled: false,
+    notes: 'Paid billing required on Anthropic Console. Optional local encrypted key.',
+  },
+  {
+    id: 'deepseek',
+    name: 'DeepSeek (Paid Low-Cost API)',
+    category: 'cloud',
+    pricingTier: 'paid',
+    defaultModel: 'deepseek-reasoner',
+    endpoint: 'https://api.deepseek.com/v1',
+    costPer1MTokens: 0.55,
+    enabled: false,
+    notes: 'Low-cost paid reasoning & coding API.',
+  },
+  {
+    id: 'mistral',
+    name: 'Mistral AI (Quota / Paid API)',
+    category: 'cloud',
+    pricingTier: 'quota',
+    defaultModel: 'mistral-large-latest',
+    endpoint: 'https://api.mistral.ai/v1',
+    costPer1MTokens: 2.0,
+    enabled: false,
+    notes: 'Rate-limited experiment tier or paid usage-based billing.',
+  },
+  {
+    id: 'perplexity',
+    name: 'Perplexity Sonar (Paid API)',
+    category: 'cloud',
+    pricingTier: 'paid',
+    defaultModel: 'sonar-pro',
+    endpoint: 'https://api.perplexity.ai',
+    costPer1MTokens: 3.0,
+    enabled: false,
+    notes: 'Paid web-grounded search synthesis provider.',
+  },
+];
+
+export const INITIAL_SUB_AGENTS: SubAgentState[] = [
+  { role: 'orchestrator', name: 'Main Orchestrator', shortName: 'Orchestrator', specialty: 'Goal alignment & routing', status: 'idle', task: 'Standing by to coordinate mission', updatedAt: Date.now() },
+  { role: 'task_planner', name: 'Task Planning Agent', shortName: 'Planner', specialty: 'Step breakdown & milestones', status: 'idle', task: 'Ready for dependency mapping', updatedAt: Date.now() },
+  { role: 'research', name: 'Research Agent', shortName: 'Research', specialty: 'Live Google Search grounding', status: 'idle', task: 'Live search grounding ready', updatedAt: Date.now() },
+  { role: 'browser_research', name: 'Browser Research Assistant', shortName: 'Browser', specialty: 'Docs & comparison tables', status: 'idle', task: 'Ready to inspect official docs', updatedAt: Date.now() },
+  { role: 'coding', name: 'Coding Agent', shortName: 'Coder', specialty: 'TypeScript, Node & Python', status: 'idle', task: 'Code synthesis ready', updatedAt: Date.now() },
+  { role: 'web_builder', name: 'Website Builder Agent', shortName: 'Web UI', specialty: 'Responsive HTML/CSS/React', status: 'idle', task: 'Frontend architecture ready', updatedAt: Date.now() },
+  { role: 'android_dev', name: 'Android Developer Agent', shortName: 'Android', specialty: 'Kotlin, Compose & Android 16', status: 'idle', task: 'Android SDK 36 specs ready', updatedAt: Date.now() },
+  { role: 'file_assistant', name: 'File Assistant', shortName: 'Files', specialty: 'Safe local file organization', status: 'idle', task: 'Path-safe file workflows ready', updatedAt: Date.now() },
+  { role: 'content_creator', name: 'Content Creation Agent', shortName: 'Content', specialty: 'Shorts, scripts & prompts', status: 'idle', task: 'Creator studio templates ready', updatedAt: Date.now() },
+  { role: 'qa_agent', name: 'Quality Assurance Agent', shortName: 'QA & Sec', specialty: 'Security audit & approval report', status: 'idle', task: 'Review & approval gate ready', updatedAt: Date.now() },
 ];
 
 function nowStamp(): string {
@@ -455,9 +538,18 @@ interface OSStore {
   voiceLanguage: 'en-IN' | 'hi-IN' | 'en-US';
   wakeWordEnabled: boolean;
   ttsEnabled: boolean;
+  ttsVoiceName: string;
+  isSpeaking: boolean;
   orbState: OrbState;
   killSwitchCount: number;
   activeAbortController: AbortController | null;
+
+  // Firebase Auth & Cloud Sync state
+  authReady: boolean;
+  cloudUser: CloudUser | null;
+  cloudSyncing: boolean;
+  cloudLastSynced: number | null;
+  cloudError: string | null;
 
   // Live Bridge & Device state
   bridgeUrl: string;
@@ -478,14 +570,18 @@ interface OSStore {
   notifications: PhoneNotification[];
   remoteFiles: RemoteFileItem[];
 
-  // Command Hub Chat
+  // Command Hub Multi-Chat Conversations
+  conversations: ConversationThread[];
+  activeConversationId: string;
   messages: ChatMessage[];
 
-  // Terminal & Sub-agents
+  // Terminal, Audit & 10-Agent Swarm
   logs: TerminalLog[];
+  auditLogs: AuditLogEntry[];
   subAgents: SubAgentState[];
+  swarmHistory: SwarmExecutionRecord[];
 
-  // Dev Studio
+  // Dev Studio (Web + Android)
   devProjectName: string;
   devFramework: string;
   devFiles: DevFile[];
@@ -493,6 +589,9 @@ interface OSStore {
   devSavedProjects: DevProject[];
   devConsoleErrors: string[];
   devPromptDraft: string;
+
+  // Content Studio
+  contentProjects: ContentProject[];
 
   // Persistent Vault Stores
   memories: MemoryItem[];
@@ -503,6 +602,10 @@ interface OSStore {
 
   // Actions
   hydrateFromVault: () => Promise<void>;
+  setCloudAuthState: (user: CloudUser | null, ready: boolean) => void;
+  signInWithGoogle: () => Promise<void>;
+  signOutGoogle: () => Promise<void>;
+  syncCloudNow: () => Promise<void>;
   setActiveTab: (tab: NavTab) => void;
   toggleSidebar: () => void;
   toggleRightDrawer: () => void;
@@ -514,6 +617,8 @@ interface OSStore {
   setVoiceLanguage: (lang: 'en-IN' | 'hi-IN' | 'en-US') => void;
   toggleWakeWord: () => void;
   toggleTts: () => void;
+  setTtsVoiceName: (name: string) => void;
+  setIsSpeaking: (speaking: boolean) => void;
   setOrbState: (state: OrbState) => void;
   setBridgeUrl: (url: string) => void;
   setBridgeConnection: (device: 'phone' | 'laptop', connected: boolean) => void;
@@ -528,7 +633,7 @@ interface OSStore {
   deleteRemoteFile: (id: string) => void;
   addRemoteFile: (file: Omit<RemoteFileItem, 'id'>) => void;
 
-  // Chat & Mission
+  // Multi-Chat & Mission
   addMessage: (msg: ChatMessage) => void;
   updateActionStatus: (
     messageId: string,
@@ -536,12 +641,19 @@ interface OSStore {
     status: ActionProposal['status'],
     resultMessage?: string
   ) => void;
+  createConversation: (title?: string) => Promise<void>;
+  selectConversation: (id: string) => void;
+  renameConversation: (id: string, title: string) => Promise<void>;
+  deleteConversation: (id: string) => Promise<void>;
   startNewMission: () => Promise<void>;
 
-  // Terminal & Sub-agents
+  // Terminal, Audit & 10-Agent Swarm
   addLog: (level: TerminalLog['level'], source: string, message: string) => void;
   clearLogs: () => void;
+  recordAuditLog: (entry: Omit<AuditLogEntry, 'id' | 'timestamp'>) => Promise<void>;
   setSubAgent: (role: SubAgentRole, status: SubAgentState['status'], task: string) => void;
+  addSwarmHistory: (record: SwarmExecutionRecord) => Promise<void>;
+  updateSwarmHistoryApproval: (id: string, approvalStatus: SwarmExecutionRecord['approvalStatus']) => Promise<void>;
 
   // Abort / Emergency Kill Switch
   createAbortController: () => AbortController;
@@ -554,6 +666,11 @@ interface OSStore {
   addDevConsoleError: (err: string) => void;
   clearDevConsoleErrors: () => void;
   setDevPromptDraft: (prompt: string) => void;
+
+  // Content Studio
+  saveContentProject: (project: ContentProject) => Promise<void>;
+  updateContentProjectStatus: (id: string, status: ContentProject['approvalStatus']) => Promise<void>;
+  deleteContentProject: (id: string) => Promise<void>;
 
   // Vault CRUD
   addMemory: (item: Omit<MemoryItem, 'id' | 'createdAt'>) => Promise<void>;
@@ -573,7 +690,10 @@ interface OSStore {
   setCommandPaletteOpen: (open: boolean) => void;
   queueCommand: (cmd: string) => void;
   clearQueuedCommand: () => void;
+  clearLocalVault: () => Promise<void>;
 }
+
+const initialThread = makeDefaultConversation();
 
 export const useOSStore = create<OSStore>((set, get) => ({
   activeTab: 'command',
@@ -591,9 +711,17 @@ export const useOSStore = create<OSStore>((set, get) => ({
   voiceLanguage: 'en-IN',
   wakeWordEnabled: false,
   ttsEnabled: true,
+  ttsVoiceName: loadSavedVoiceName(),
+  isSpeaking: false,
   orbState: 'idle',
   killSwitchCount: 0,
   activeAbortController: null,
+
+  authReady: false,
+  cloudUser: null,
+  cloudSyncing: false,
+  cloudLastSynced: null,
+  cloudError: null,
 
   bridgeUrl: 'ws://127.0.0.1:8765',
   phoneConnected: false,
@@ -608,7 +736,7 @@ export const useOSStore = create<OSStore>((set, get) => ({
     volume: 65,
     brightness: 80,
   },
-  universalClipboard: 'https://aetheros.local/workspace',
+  universalClipboard: 'https://furquan-ai.local/workspace',
   contacts: [
     { id: 'c1', name: 'Mom', phone: '+91 98765 43210', relation: 'Family', whatsapp: true },
     { id: 'c2', name: 'Aarav Sharma', phone: '+91 98111 22334', relation: 'Co-Founder', whatsapp: true },
@@ -628,7 +756,7 @@ export const useOSStore = create<OSStore>((set, get) => ({
       id: 'n2',
       app: 'WhatsApp',
       sender: 'Aarav Sharma',
-      preview: 'Can you share the updated landing page build before 6 PM?',
+      preview: 'Can you share the updated FURQUAN AI build before 6 PM?',
       time: '11m ago',
       read: false,
     },
@@ -643,21 +771,14 @@ export const useOSStore = create<OSStore>((set, get) => ({
   ],
   remoteFiles: [
     { id: 'f1', name: 'Q4_Product_Roadmap.pdf', device: 'laptop', path: '~/Documents/Q4_Product_Roadmap.pdf', size: '2.4 MB', type: 'doc', modified: 'Today' },
-    { id: 'f2', name: 'aether-bridge-config.json', device: 'laptop', path: '~/Projects/aether-bridge-config.json', size: '4.1 KB', type: 'code', modified: 'Today' },
+    { id: 'f2', name: 'furquan-bridge-config.json', device: 'laptop', path: '~/Projects/furquan-bridge-config.json', size: '4.1 KB', type: 'code', modified: 'Today' },
     { id: 'f3', name: 'DCIM_Receipt_Scan.png', device: 'phone', path: '/sdcard/DCIM/DCIM_Receipt_Scan.png', size: '1.8 MB', type: 'image', modified: 'Yesterday' },
     { id: 'f4', name: 'Voice_Notes_Backup.zip', device: 'phone', path: '/sdcard/Download/Voice_Notes_Backup.zip', size: '18.2 MB', type: 'archive', modified: '2d ago' },
   ],
 
-  messages: [
-    {
-      id: 'welcome_1',
-      role: 'assistant',
-      text: 'AetherOS is online. Speak to the Voice Orb or type any command below — I can draft Hindi/Hinglish WhatsApp replies, inspect your screen via Vision, build and preview full apps in Dev Studio, run multi-agent web research, or dispatch commands to your Companion Bridge.',
-      timestamp: Date.now(),
-      modelUsed: 'gemini-4-hydrogen',
-      routeReason: 'System ready · Local IndexedDB Vault active',
-    },
-  ],
+  conversations: [initialThread],
+  activeConversationId: initialThread.id,
+  messages: initialThread.messages,
 
   logs: [
     {
@@ -665,23 +786,20 @@ export const useOSStore = create<OSStore>((set, get) => ({
       timestamp: nowStamp(),
       level: 'info',
       source: 'KERNEL',
-      message: 'AetherOS v2.0 workspace initialized (Local-first IndexedDB + AES-256-GCM vault).',
+      message: 'FURQUAN AI v2.5 workspace initialized (Local-first IndexedDB + AES-256-GCM vault).',
     },
     {
       id: 'log_boot_2',
       timestamp: nowStamp(),
       level: 'success',
-      source: 'ROUTER',
-      message: 'Built-in Gemini Server Engine connected. Smart Auto-Model Router standby.',
+      source: 'SECURITY',
+      message: 'Server-side permission policy active. Sensitive actions require explicit user approval.',
     },
   ],
 
-  subAgents: [
-    { role: 'planner', name: 'Planner', status: 'idle', task: 'Standing by for mission decomposition', updatedAt: Date.now() },
-    { role: 'researcher', name: 'Web Researcher', status: 'idle', task: 'Google Search grounding ready', updatedAt: Date.now() },
-    { role: 'coder', name: 'Coder', status: 'idle', task: 'Dev Studio & self-healing ready', updatedAt: Date.now() },
-    { role: 'executor', name: 'Device Executor', status: 'idle', task: 'Bridge & guardrail protocol active', updatedAt: Date.now() },
-  ],
+  auditLogs: [],
+  subAgents: INITIAL_SUB_AGENTS,
+  swarmHistory: [],
 
   devProjectName: 'PulseTask Focus App',
   devFramework: 'HTML5 + CSS3 + Vanilla JS',
@@ -691,6 +809,8 @@ export const useOSStore = create<OSStore>((set, get) => ({
   devConsoleErrors: [],
   devPromptDraft: '',
 
+  contentProjects: [],
+
   memories: INITIAL_MEMORIES,
   routines: INITIAL_ROUTINES,
   macros: INITIAL_MACROS,
@@ -699,16 +819,30 @@ export const useOSStore = create<OSStore>((set, get) => ({
 
   hydrateFromVault: async () => {
     try {
-      const [memories, routines, macros, projects, usage, secretIds] = await Promise.all([
+      const [
+        memories,
+        routines,
+        macros,
+        projects,
+        usage,
+        secretIds,
+        conversations,
+        contentProjects,
+        auditLogs,
+        swarmHistory,
+      ] = await Promise.all([
         vaultDb.getMemories(),
         vaultDb.getRoutines(),
         vaultDb.getMacros(),
         vaultDb.getProjects(),
         vaultDb.getUsage(),
         listStoredSecretIds(),
+        vaultDb.getConversations(),
+        vaultDb.getContentProjects(),
+        vaultDb.getAuditLogs(),
+        vaultDb.getSwarmHistory(),
       ]);
 
-      // Seed initial records on first launch
       if (memories.length === 0) {
         for (const m of INITIAL_MEMORIES) await vaultDb.saveMemory(m);
       }
@@ -719,12 +853,29 @@ export const useOSStore = create<OSStore>((set, get) => ({
         for (const mac of INITIAL_MACROS) await vaultDb.saveMacro(mac);
       }
 
+      const sortedConversations =
+        conversations.length > 0
+          ? [...conversations].sort((a, b) => b.updatedAt - a.updatedAt)
+          : [initialThread];
+
+      if (conversations.length === 0) {
+        await vaultDb.saveConversation(initialThread).catch(() => {});
+      }
+
+      const activeThread = sortedConversations[0];
+
       set((state) => ({
         memories: memories.length > 0 ? memories.sort((a, b) => b.createdAt - a.createdAt) : INITIAL_MEMORIES,
         routines: routines.length > 0 ? routines : INITIAL_ROUTINES,
         macros: macros.length > 0 ? macros : INITIAL_MACROS,
         devSavedProjects: projects.sort((a, b) => b.updatedAt - a.updatedAt),
         usageRecords: usage.sort((a, b) => b.timestamp - a.timestamp),
+        conversations: sortedConversations,
+        activeConversationId: activeThread.id,
+        messages: activeThread.messages,
+        contentProjects: contentProjects.sort((a, b) => b.updatedAt - a.updatedAt),
+        auditLogs: auditLogs.sort((a, b) => b.timestamp - a.timestamp).slice(0, 150),
+        swarmHistory: swarmHistory.sort((a, b) => b.createdAt - a.createdAt).slice(0, 30),
         providers: state.providers.map((p) =>
           p.id === 'gemini-managed'
             ? p
@@ -737,6 +888,141 @@ export const useOSStore = create<OSStore>((set, get) => ({
       }));
     } catch {
       // Fallback cleanly to in-memory initial values if IndexedDB is blocked
+    }
+  },
+
+  setCloudAuthState: (user, ready) => {
+    const prevUid = get().cloudUser?.uid;
+    set({ cloudUser: user, authReady: ready, cloudError: null });
+    if (user && user.emailVerified && user.uid !== prevUid) {
+      get().addLog('success', 'FIREBASE', `Signed in as ${user.email || user.displayName}. Starting cloud sync...`);
+      void get().syncCloudNow();
+    }
+  },
+
+  signInWithGoogle: async () => {
+    set({ cloudError: null });
+    try {
+      const fbUser = await signInWithGoogleAccount();
+      const cloudUser: CloudUser = {
+        uid: fbUser.uid,
+        displayName: fbUser.displayName ?? get().startupProfile.displayName ?? 'Furquan Rahi',
+        email: fbUser.email ?? '',
+        photoURL: fbUser.photoURL ?? '',
+        emailVerified: fbUser.emailVerified,
+      };
+      set({ cloudUser, authReady: true });
+      if (cloudUser.emailVerified) {
+        await get().syncCloudNow();
+      } else {
+        set({ cloudError: 'Please verify your Google account email to enable Firestore sync.' });
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google Sign-In cancelled or failed.';
+      set({ cloudError: msg });
+      get().addLog('warn', 'FIREBASE', msg);
+    }
+  },
+
+  signOutGoogle: async () => {
+    try {
+      await signOutGoogleAccount();
+      set({ cloudUser: null, cloudLastSynced: null, cloudError: null });
+      get().addLog('info', 'FIREBASE', 'Signed out of Google Cloud Sync. Local IndexedDB vault remains active.');
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Sign-out failed.';
+      set({ cloudError: msg });
+    }
+  },
+
+  syncCloudNow: async () => {
+    const user = get().cloudUser;
+    if (!user || !user.emailVerified || get().cloudSyncing) return;
+    set({ cloudSyncing: true, cloudError: null });
+    try {
+      const st = get();
+      // Master Gate: always ensure /users/{uid} exists before any subcollection read or write
+      await ensureUserProfileDoc(user.uid, {
+        displayName: st.startupProfile.displayName || user.displayName || 'Furquan Rahi',
+        greetingLine: st.startupProfile.greetingLine || 'Welcome back',
+        persona: st.persona,
+        voiceLanguage: st.voiceLanguage,
+      });
+
+      const cloud = await pullCloudVault(user.uid);
+
+      // Merge memories (dedupe by id)
+      const memMap = new Map<string, MemoryItem>();
+      st.memories.forEach((m) => memMap.set(m.id, m));
+      for (const cm of cloud.memories) {
+        memMap.set(cm.id, cm);
+        void vaultDb.saveMemory(cm).catch(() => {});
+      }
+      const mergedMemories = Array.from(memMap.values()).sort((a, b) => b.createdAt - a.createdAt);
+
+      // Merge conversations
+      const convMap = new Map<string, ConversationThread>();
+      st.conversations.forEach((c) => convMap.set(c.id, c));
+      for (const cc of cloud.conversations) {
+        const existing = convMap.get(cc.id);
+        const mergedThread: ConversationThread =
+          existing && existing.messages.length > cc.messages.length
+            ? { ...cc, messages: existing.messages, updatedAt: Math.max(existing.updatedAt, cc.updatedAt) }
+            : cc.messages.length > 0
+              ? cc
+              : existing ?? { ...cc, messages: [makeWelcomeMessage()] };
+        convMap.set(cc.id, mergedThread);
+        void vaultDb.saveConversation(mergedThread).catch(() => {});
+      }
+      const mergedConversations = Array.from(convMap.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+
+      // Merge content projects
+      const cntMap = new Map<string, ContentProject>();
+      st.contentProjects.forEach((p) => cntMap.set(p.id, p));
+      for (const cp of cloud.contentProjects) {
+        cntMap.set(cp.id, cp);
+        void vaultDb.saveContentProject(cp).catch(() => {});
+      }
+      const mergedContent = Array.from(cntMap.values()).sort((a, b) => b.updatedAt - a.updatedAt);
+
+      // Merge audit logs
+      const audMap = new Map<string, AuditLogEntry>();
+      st.auditLogs.forEach((a) => audMap.set(a.id, a));
+      for (const ca of cloud.auditLogs) {
+        audMap.set(ca.id, ca);
+        void vaultDb.saveAuditLog(ca).catch(() => {});
+      }
+      const mergedAudit = Array.from(audMap.values()).sort((a, b) => b.timestamp - a.timestamp).slice(0, 150);
+
+      // Seed cloud with up to 5 local memories if cloud is brand new
+      if (cloud.memories.length === 0 && st.memories.length > 0) {
+        await Promise.all(
+          st.memories.slice(0, 5).map((m) => syncMemoryToCloud(user.uid, m).catch(() => {}))
+        );
+      }
+
+      const activeThread =
+        mergedConversations.find((c) => c.id === st.activeConversationId) ?? mergedConversations[0];
+
+      set({
+        memories: mergedMemories,
+        conversations: mergedConversations,
+        activeConversationId: activeThread?.id ?? st.activeConversationId,
+        messages: activeThread?.messages ?? st.messages,
+        contentProjects: mergedContent,
+        auditLogs: mergedAudit,
+        cloudSyncing: false,
+        cloudLastSynced: Date.now(),
+      });
+      get().addLog(
+        'success',
+        'CLOUD',
+        `Firebase Firestore synced (${mergedMemories.length} memories, ${mergedConversations.length} chats, ${mergedContent.length} content plans).`
+      );
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Firebase sync failed.';
+      set({ cloudSyncing: false, cloudError: msg });
+      get().addLog('warn', 'CLOUD', `Cloud sync warning: ${msg.slice(0, 160)}`);
     }
   },
 
@@ -756,7 +1042,7 @@ export const useOSStore = create<OSStore>((set, get) => ({
       get().addLog(
         next === 'autonomous' ? 'warn' : 'info',
         'GUARD',
-        `Switched execution policy to ${next === 'autonomous' ? 'Autonomous Mode' : 'Safe Mode (Ask Before Action)'}.`
+        `Execution policy set to ${next === 'autonomous' ? 'Fast Mode (Consequential actions still require approval)' : 'Safe Mode (Ask Before Every Action)'}.`
       );
       return { safetyMode: next };
     }),
@@ -766,16 +1052,27 @@ export const useOSStore = create<OSStore>((set, get) => ({
   },
   setPersona: (persona) => {
     set({ persona });
-    get().addLog('info', 'PERSONA', `Switched AI persona to ${persona.toUpperCase()}.`);
+    get().addLog('info', 'PERSONA', `Switched FURQUAN AI persona to ${persona.toUpperCase()}.`);
   },
   setVoiceLanguage: (lang) => set({ voiceLanguage: lang }),
   toggleWakeWord: () =>
     set((s) => {
       const next = !s.wakeWordEnabled;
-      get().addLog('info', 'VOICE', `Wake-word listener ("Hey Aether") ${next ? 'enabled' : 'disabled'}.`);
+      get().addLog('info', 'VOICE', `Wake-word listener ("Hey Furquan" / "Jarvis") ${next ? 'enabled' : 'disabled'}.`);
       return { wakeWordEnabled: next };
     }),
   toggleTts: () => set((s) => ({ ttsEnabled: !s.ttsEnabled })),
+  setTtsVoiceName: (name) => {
+    if (typeof window !== 'undefined') {
+      try {
+        window.localStorage.setItem(TTS_VOICE_KEY, name);
+      } catch {
+        // Ignore
+      }
+    }
+    set({ ttsVoiceName: name });
+  },
+  setIsSpeaking: (isSpeaking) => set({ isSpeaking }),
   setOrbState: (orbState) => set({ orbState }),
   setBridgeUrl: (bridgeUrl) => set({ bridgeUrl }),
   setBridgeConnection: (device, connected) =>
@@ -819,11 +1116,47 @@ export const useOSStore = create<OSStore>((set, get) => ({
       remoteFiles: [{ ...file, id: `f_${Date.now()}` }, ...s.remoteFiles],
     })),
 
-  addMessage: (msg) => set((s) => ({ messages: [...s.messages, msg] })),
+  addMessage: (msg) => {
+    set((s) => {
+      const nextMessages = [...s.messages, msg];
+      const now = Date.now();
+      const nextConversations = s.conversations.map((c) => {
+        if (c.id !== s.activeConversationId) return c;
+        const autoTitle =
+          c.title === 'Main Command Session' || c.title === 'New Chat'
+            ? msg.role === 'user'
+              ? msg.text.slice(0, 44)
+              : c.title
+            : c.title;
+        return {
+          ...c,
+          title: autoTitle,
+          messages: nextMessages,
+          updatedAt: now,
+        };
+      });
+      const updatedThread =
+        nextConversations.find((c) => c.id === s.activeConversationId) ?? null;
+      if (updatedThread) {
+        void vaultDb.saveConversation(updatedThread).catch(() => {});
+        const cu = s.cloudUser;
+        if (cu?.emailVerified) {
+          const threadCopy = updatedThread;
+          void syncConversationHeaderToCloud(cu.uid, threadCopy)
+            .then(() => syncMessageToCloud(cu.uid, threadCopy.id, msg))
+            .catch(() => {});
+        }
+      }
+      return {
+        messages: nextMessages,
+        conversations: nextConversations.sort((a, b) => b.updatedAt - a.updatedAt),
+      };
+    });
+  },
 
-  updateActionStatus: (messageId, actionId, status, resultMessage) =>
-    set((s) => ({
-      messages: s.messages.map((m) =>
+  updateActionStatus: (messageId, actionId, status, resultMessage) => {
+    set((s) => {
+      const nextMessages = s.messages.map((m) =>
         m.id === messageId
           ? {
               ...m,
@@ -832,8 +1165,95 @@ export const useOSStore = create<OSStore>((set, get) => ({
               ),
             }
           : m
-      ),
-    })),
+      );
+      let updatedThread: ConversationThread | null = null;
+      const nextConversations = s.conversations.map((c) => {
+        if (c.id !== s.activeConversationId) return c;
+        updatedThread = { ...c, messages: nextMessages, updatedAt: Date.now() };
+        return updatedThread;
+      });
+      if (updatedThread) {
+        void vaultDb.saveConversation(updatedThread).catch(() => {});
+      }
+      return { messages: nextMessages, conversations: nextConversations };
+    });
+  },
+
+  createConversation: async (title) => {
+    const now = Date.now();
+    const thread: ConversationThread = {
+      id: `chat_${now}`,
+      title: title?.trim() || 'New Chat',
+      messages: [makeWelcomeMessage()],
+      createdAt: now,
+      updatedAt: now,
+    };
+    await vaultDb.saveConversation(thread).catch(() => {});
+    const cu = get().cloudUser;
+    if (cu?.emailVerified) {
+      void syncConversationHeaderToCloud(cu.uid, thread).catch(() => {});
+    }
+    set((s) => ({
+      activeTab: 'command',
+      orbState: 'idle',
+      conversations: [thread, ...s.conversations],
+      activeConversationId: thread.id,
+      messages: thread.messages,
+    }));
+    get().addLog('info', 'CHAT', `Created conversation "${thread.title}".`);
+  },
+
+  selectConversation: (id) => {
+    const target = get().conversations.find((c) => c.id === id);
+    if (!target) return;
+    set({
+      activeConversationId: target.id,
+      messages: target.messages,
+      activeTab: 'command',
+    });
+  },
+
+  renameConversation: async (id, title) => {
+    const clean = title.trim();
+    if (!clean) return;
+    const target = get().conversations.find((c) => c.id === id);
+    if (!target) return;
+    const updated = { ...target, title: clean, updatedAt: Date.now() };
+    await vaultDb.saveConversation(updated).catch(() => {});
+    const cu = get().cloudUser;
+    if (cu?.emailVerified) {
+      void syncConversationHeaderToCloud(cu.uid, updated).catch(() => {});
+    }
+    set((s) => ({
+      conversations: s.conversations.map((c) => (c.id === id ? updated : c)),
+    }));
+  },
+
+  deleteConversation: async (id) => {
+    await vaultDb.deleteConversation(id).catch(() => {});
+    const cu = get().cloudUser;
+    if (cu?.emailVerified) {
+      void deleteConversationFromCloud(cu.uid, id).catch(() => {});
+    }
+    const remaining = get().conversations.filter((c) => c.id !== id);
+    if (remaining.length === 0) {
+      const fresh = makeDefaultConversation();
+      await vaultDb.saveConversation(fresh).catch(() => {});
+      set({
+        conversations: [fresh],
+        activeConversationId: fresh.id,
+        messages: fresh.messages,
+      });
+      return;
+    }
+    const nextActive =
+      get().activeConversationId === id ? remaining[0] : remaining.find((c) => c.id === get().activeConversationId) ?? remaining[0];
+    set({
+      conversations: remaining,
+      activeConversationId: nextActive.id,
+      messages: nextActive.messages,
+    });
+  },
 
   startNewMission: async () => {
     const msgs = get().messages;
@@ -846,19 +1266,7 @@ export const useOSStore = create<OSStore>((set, get) => ({
         tags: ['mission', 'archive'],
       });
     }
-    set({
-      activeTab: 'command',
-      orbState: 'idle',
-      messages: [
-        {
-          id: `welcome_${Date.now()}`,
-          role: 'assistant',
-          text: 'New mission workspace initialized. Previous session summary archived to your local Memory Vault. What should we execute next?',
-          timestamp: Date.now(),
-        },
-      ],
-    });
-    get().addLog('info', 'MISSION', 'Started fresh mission session.');
+    await get().createConversation('New Chat');
   },
 
   addLog: (level, source, message) =>
@@ -877,12 +1285,43 @@ export const useOSStore = create<OSStore>((set, get) => ({
 
   clearLogs: () => set({ logs: [] }),
 
+  recordAuditLog: async (entry) => {
+    const full: AuditLogEntry = {
+      ...entry,
+      id: `aud_${Date.now()}_${Math.random().toString(36).slice(2, 5)}`,
+      timestamp: Date.now(),
+    };
+    await vaultDb.saveAuditLog(full).catch(() => {});
+    const cu = get().cloudUser;
+    if (cu?.emailVerified) {
+      void syncAuditLogToCloud(cu.uid, full).catch(() => {});
+    }
+    set((s) => ({ auditLogs: [full, ...s.auditLogs].slice(0, 150) }));
+  },
+
   setSubAgent: (role, status, task) =>
     set((s) => ({
       subAgents: s.subAgents.map((a) =>
         a.role === role ? { ...a, status, task, updatedAt: Date.now() } : a
       ),
     })),
+
+  addSwarmHistory: async (record) => {
+    await vaultDb.saveSwarmHistory(record).catch(() => {});
+    set((s) => ({
+      swarmHistory: [record, ...s.swarmHistory.filter((r) => r.id !== record.id)].slice(0, 30),
+    }));
+  },
+
+  updateSwarmHistoryApproval: async (id, approvalStatus) => {
+    const target = get().swarmHistory.find((r) => r.id === id);
+    if (!target) return;
+    const updated = { ...target, approvalStatus };
+    await vaultDb.saveSwarmHistory(updated).catch(() => {});
+    set((s) => ({
+      swarmHistory: s.swarmHistory.map((r) => (r.id === id ? updated : r)),
+    }));
+  },
 
   createAbortController: () => {
     const prev = get().activeAbortController;
@@ -902,6 +1341,7 @@ export const useOSStore = create<OSStore>((set, get) => ({
     bridgeClient.disconnect();
     set((s) => ({
       activeAbortController: null,
+      isSpeaking: false,
       orbState: 'error',
       killSwitchCount: s.killSwitchCount + 1,
       phoneConnected: false,
@@ -913,10 +1353,16 @@ export const useOSStore = create<OSStore>((set, get) => ({
         updatedAt: Date.now(),
       })),
     }));
+    void get().recordAuditLog({
+      actionType: 'kill_switch',
+      target: 'FURQUAN AI Runtime',
+      decision: 'kill_switch',
+      detail: 'Aborted active requests, silenced TTS, halted all 10 agents, and severed Companion Bridge sockets.',
+    });
     get().addLog(
       'error',
       'KILL-SWITCH',
-      'EMERGENCY STOP triggered: aborted active requests, silenced TTS/Voice, halted all sub-agents, and severed active bridge sockets.'
+      'EMERGENCY STOP triggered: aborted active requests, silenced TTS/Voice, halted all 10 agents, and severed bridge sockets.'
     );
     window.setTimeout(() => {
       set((s) => ({
@@ -960,6 +1406,48 @@ export const useOSStore = create<OSStore>((set, get) => ({
   clearDevConsoleErrors: () => set({ devConsoleErrors: [] }),
   setDevPromptDraft: (prompt) => set({ devPromptDraft: prompt }),
 
+  saveContentProject: async (project) => {
+    await vaultDb.saveContentProject(project).catch(() => {});
+    const cu = get().cloudUser;
+    if (cu?.emailVerified) {
+      void syncContentProjectToCloud(cu.uid, project).catch(() => {});
+    }
+    set((s) => ({
+      contentProjects: [project, ...s.contentProjects.filter((p) => p.id !== project.id)],
+    }));
+  },
+
+  updateContentProjectStatus: async (id, approvalStatus) => {
+    const target = get().contentProjects.find((p) => p.id === id);
+    if (!target) return;
+    const updated = { ...target, approvalStatus, updatedAt: Date.now() };
+    await vaultDb.saveContentProject(updated).catch(() => {});
+    const cu = get().cloudUser;
+    if (cu?.emailVerified) {
+      void updateContentStatusInCloud(cu.uid, id, approvalStatus).catch(() => {});
+    }
+    set((s) => ({
+      contentProjects: s.contentProjects.map((p) => (p.id === id ? updated : p)),
+    }));
+    await get().recordAuditLog({
+      actionType: 'publish_content',
+      target: target.title,
+      decision: approvalStatus === 'approved' || approvalStatus === 'exported' ? 'approved' : 'blocked',
+      detail: `Content project marked as "${approvalStatus}".`,
+    });
+  },
+
+  deleteContentProject: async (id) => {
+    await vaultDb.deleteContentProject(id).catch(() => {});
+    const cu = get().cloudUser;
+    if (cu?.emailVerified) {
+      void deleteContentProjectFromCloud(cu.uid, id).catch(() => {});
+    }
+    set((s) => ({
+      contentProjects: s.contentProjects.filter((p) => p.id !== id),
+    }));
+  },
+
   addMemory: async (item) => {
     const full: MemoryItem = {
       ...item,
@@ -967,12 +1455,24 @@ export const useOSStore = create<OSStore>((set, get) => ({
       createdAt: Date.now(),
     };
     await vaultDb.saveMemory(full).catch(() => {});
+    const cu = get().cloudUser;
+    if (cu?.emailVerified) {
+      void syncMemoryToCloud(cu.uid, full).catch(() => {});
+    }
     set((s) => ({ memories: [full, ...s.memories] }));
-    get().addLog('success', 'MEMORY', `Saved "${full.title}" to IndexedDB Vault.`);
+    get().addLog(
+      'success',
+      'MEMORY',
+      `Saved "${full.title}" to Local Vault${cu?.emailVerified ? ' + Firebase Cloud' : ''}.`
+    );
   },
 
   deleteMemory: async (id) => {
     await vaultDb.deleteMemory(id).catch(() => {});
+    const cu = get().cloudUser;
+    if (cu?.emailVerified) {
+      void deleteMemoryFromCloud(cu.uid, id).catch(() => {});
+    }
     set((s) => ({ memories: s.memories.filter((m) => m.id !== id) }));
   },
 
@@ -1050,4 +1550,22 @@ export const useOSStore = create<OSStore>((set, get) => ({
   setCommandPaletteOpen: (commandPaletteOpen) => set({ commandPaletteOpen }),
   queueCommand: (queuedCommand) => set({ queuedCommand }),
   clearQueuedCommand: () => set({ queuedCommand: null }),
+
+  clearLocalVault: async () => {
+    await vaultDb.clearAllUserData().catch(() => {});
+    const fresh = makeDefaultConversation();
+    await vaultDb.saveConversation(fresh).catch(() => {});
+    set({
+      conversations: [fresh],
+      activeConversationId: fresh.id,
+      messages: fresh.messages,
+      memories: [],
+      devSavedProjects: [],
+      usageRecords: [],
+      contentProjects: [],
+      auditLogs: [],
+      swarmHistory: [],
+    });
+    get().addLog('warn', 'VAULT', 'Cleared local conversations, memories, usage history, and content projects.');
+  },
 }));
