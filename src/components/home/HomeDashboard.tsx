@@ -590,7 +590,7 @@ export const HomeDashboard: React.FC = () => {
             { label: 'Video Studio', sub: 'Edit & Render MP4', icon: Film, color: '#00FF88', tab: 'content' as const },
             { label: 'File Manager', sub: `${workspaceFiles.length} local items`, icon: FolderOpen, color: '#38BDF8', tab: 'files' as const },
             { label: 'Phone Control', sub: 'Kotlin & Intents', icon: Smartphone, color: '#FFB800', tab: 'device' as const },
-            { label: 'App Builder', sub: 'Web & Kotlin', icon: Code2, color: '#F472B6', tab: 'studio' as const },
+            { label: 'Coding Studio', sub: 'IDE, Preview & GitHub', icon: Code2, color: '#F472B6', tab: 'studio' as const },
           ].map((tile) => {
             const Icon = tile.icon;
             return (

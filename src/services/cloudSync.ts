@@ -21,6 +21,7 @@ import type {
   ConversationThread,
   MemoryItem,
   PersonaId,
+  VideoJobItem,
 } from '../types/os';
 
 const SAFE_ID_REGEX = /^[a-zA-Z0-9_-]{1,128}$/;
@@ -287,11 +288,60 @@ export async function syncAuditLogToCloud(uid: string, entry: AuditLogEntry): Pr
   }
 }
 
+export async function syncVideoJobToCloud(uid: string, job: VideoJobItem): Promise<void> {
+  const safeUid = sanitizeId(uid, 'usr');
+  const jobId = sanitizeId(job.job_id || job.id, 'vid');
+  const path = `users/${safeUid}/videoJobs/${jobId}`;
+  try {
+    const ref = doc(db, 'users', safeUid, 'videoJobs', jobId);
+    const snap = await getDoc(ref);
+    const safeStatus = job.status;
+    const safeError = clampStr(job.error_message, 400, '');
+    if (!snap.exists()) {
+      await setDoc(ref, {
+        ownerId: safeUid,
+        jobId,
+        provider: job.provider === 'wan' ? 'wan' : 'ltx',
+        spaceId: clampStr(job.space_id, 180, 'Lightricks/ltx-video-distilled') || 'Lightricks/ltx-video-distilled',
+        mode: job.mode === 'i2v' ? 'i2v' : 't2v',
+        prompt: clampStr(job.prompt, 1500, 'Video generation') || 'Video generation',
+        aspectRatio: job.aspect_ratio === '9:16' || job.aspect_ratio === '1:1' ? job.aspect_ratio : '16:9',
+        durationSec: Math.max(1, Math.min(12, Math.round(job.duration_sec || 2))),
+        resolution: clampStr(job.resolution, 16, '512p') || '512p',
+        status: safeStatus,
+        errorMessage: safeError,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+    } else if (snap.data()?.status !== 'completed') {
+      await updateDoc(ref, {
+        status: safeStatus,
+        errorMessage: safeError,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function deleteVideoJobFromCloud(uid: string, id: string): Promise<void> {
+  const safeUid = sanitizeId(uid, 'usr');
+  const jobId = sanitizeId(id, 'vid');
+  const path = `users/${safeUid}/videoJobs/${jobId}`;
+  try {
+    await deleteDoc(doc(db, 'users', safeUid, 'videoJobs', jobId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
 export async function pullCloudVault(uid: string): Promise<{
   memories: MemoryItem[];
   conversations: ConversationThread[];
   contentProjects: ContentProject[];
   auditLogs: AuditLogEntry[];
+  videoJobs: VideoJobItem[];
 }> {
   const safeUid = sanitizeId(uid, 'usr');
 
@@ -299,11 +349,13 @@ export async function pullCloudVault(uid: string): Promise<{
   const conversationsPath = `users/${safeUid}/conversations`;
   const contentPath = `users/${safeUid}/contentProjects`;
   const auditPath = `users/${safeUid}/auditLogs`;
+  const videoJobsPath = `users/${safeUid}/videoJobs`;
 
   let memories: MemoryItem[] = [];
   let conversations: ConversationThread[] = [];
   let contentProjects: ContentProject[] = [];
   let auditLogs: AuditLogEntry[] = [];
+  let videoJobs: VideoJobItem[] = [];
 
   try {
     const memSnap = await getDocs(
@@ -442,5 +494,46 @@ export async function pullCloudVault(uid: string): Promise<{
     handleFirestoreError(err, OperationType.LIST, auditPath);
   }
 
-  return { memories, conversations, contentProjects, auditLogs };
+  try {
+    const vidSnap = await getDocs(
+      query(
+        collection(db, 'users', safeUid, 'videoJobs'),
+        where('ownerId', '==', safeUid),
+        limit(30)
+      )
+    );
+    videoJobs = vidSnap.docs
+      .map((d) => {
+        const data = d.data();
+        const jid = String(data.jobId ?? d.id);
+        const status = (data.status ?? 'queued') as VideoJobItem['status'];
+        return {
+          id: jid,
+          job_id: jid,
+          provider: (data.provider === 'wan' ? 'wan' : 'ltx') as VideoJobItem['provider'],
+          space_id: String(data.spaceId ?? ''),
+          mode: (data.mode === 'i2v' ? 'i2v' : 't2v') as VideoJobItem['mode'],
+          prompt: String(data.prompt ?? ''),
+          negative_prompt: '',
+          aspect_ratio: (data.aspectRatio ?? '16:9') as VideoJobItem['aspect_ratio'],
+          duration_sec: Number(data.durationSec ?? 2),
+          resolution: String(data.resolution ?? '512p'),
+          status,
+          progress_pct: status === 'completed' ? 100 : 0,
+          status_detail: status === 'completed' ? 'Synced from cloud metadata' : String(data.errorMessage ?? status),
+          error_message: String(data.errorMessage ?? ''),
+          alternate_provider: data.provider === 'wan' ? 'ltx' : 'wan',
+          file_size_bytes: 0,
+          has_video: status === 'completed',
+          download_url: status === 'completed' ? `/api/video/download/${jid}` : null,
+          created_at: toMillis(data.createdAt),
+          updated_at: toMillis(data.updatedAt),
+        } satisfies VideoJobItem;
+      })
+      .sort((a, b) => b.created_at - a.created_at);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, videoJobsPath);
+  }
+
+  return { memories, conversations, contentProjects, auditLogs, videoJobs };
 }

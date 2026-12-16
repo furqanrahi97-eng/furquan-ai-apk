@@ -36,7 +36,7 @@ const NAV_ITEMS: Array<{
   { id: 'files', label: 'Files', shortLabel: 'Files', icon: FolderOpen, primaryMobile: true },
   { id: 'api', label: 'Models', shortLabel: 'Models', icon: KeyRound },
   { id: 'device', label: 'Phone Control', shortLabel: 'Phone', icon: Smartphone },
-  { id: 'studio', label: 'App Studio', shortLabel: 'Studio', icon: Code2 },
+  { id: 'studio', label: 'Coding Studio', shortLabel: 'Code', icon: Code2 },
   { id: 'memory', label: 'Memory Vault', shortLabel: 'Memory', icon: Database },
 ];
 

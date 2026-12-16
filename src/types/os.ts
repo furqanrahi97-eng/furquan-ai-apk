@@ -281,3 +281,90 @@ export interface StartupProfile {
   greetingLine: string;
   splashEnabled: boolean;
 }
+
+export type VideoProviderId = 'ltx' | 'wan';
+export type VideoGenMode = 't2v' | 'i2v';
+export type VideoAspectRatio = '16:9' | '9:16' | '1:1';
+export type VideoJobStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled';
+
+export interface VideoProviderCapability {
+  id: VideoProviderId;
+  name: string;
+  default_space_id: string;
+  active_space_id: string;
+  available: boolean;
+  stage: string;
+  status_message: string;
+  text_to_video: boolean;
+  image_to_video: boolean;
+  supported_aspect_ratios: VideoAspectRatio[];
+  supported_resolutions: string[];
+  supported_durations: number[];
+  endpoints: string[];
+}
+
+export interface VideoJobItem {
+  id: string;
+  job_id: string;
+  provider: VideoProviderId;
+  space_id: string;
+  mode: VideoGenMode;
+  prompt: string;
+  negative_prompt: string;
+  aspect_ratio: VideoAspectRatio;
+  duration_sec: number;
+  resolution: string;
+  status: VideoJobStatus;
+  progress_pct: number;
+  status_detail: string;
+  error_message: string;
+  alternate_provider?: VideoProviderId | null;
+  file_size_bytes: number;
+  has_video: boolean;
+  download_url: string | null;
+  seed?: number | null;
+  endpoint_used?: string;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface CustomVideoDataset {
+  id: string;
+  name: string;
+  description: string;
+  clip_count: number;
+  preprocessing: {
+    target_resolution: string;
+    target_fps: number;
+    crop_mode: string;
+  };
+  status: string;
+  created_at: string;
+}
+
+export interface CustomVideoModelSpec {
+  id: string;
+  model_name: string;
+  base_architecture: string;
+  dataset_id: string;
+  version_tag: string;
+  lora_config: {
+    rank: number;
+    alpha: number;
+    learning_rate: number;
+    train_steps: number;
+  };
+  training_state: string;
+  checkpoint_available: boolean;
+  created_at: string;
+}
+
+export interface CustomVideoLabOverview {
+  module_status: string;
+  trained_models_count: number;
+  notice: string;
+  preprocessing_presets: Array<{ id: string; label: string }>;
+  datasets: CustomVideoDataset[];
+  models: CustomVideoModelSpec[];
+}
+

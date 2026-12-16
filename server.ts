@@ -2,9 +2,13 @@ import 'dotenv/config';
 import dns from 'node:dns/promises';
 import net from 'node:net';
 import express, { type NextFunction, type Request, type Response } from 'express';
+import cookieParser from 'cookie-parser';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { registerGitHubRoutes } from './server/githubRoutes.ts';
+import { registerStudioRoutes } from './server/studioAiRoutes.ts';
+import { registerVideoProxy } from './server/videoProxy.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -17,7 +21,6 @@ app.use((_req, res, next) => {
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
   next();
 });
-app.use(express.json({ limit: '16mb' }));
 
 // CORS allowlist for Capacitor APK WebView & local development origins
 const EXTRA_ALLOWED_ORIGINS = new Set(
@@ -55,6 +58,11 @@ app.use('/api', (req, res, next) => {
   }
   next();
 });
+
+// Mount raw streaming proxy for /api/video/* BEFORE express.json() so multipart uploads & MP4 streams pass intact
+registerVideoProxy(app);
+app.use(express.json({ limit: '16mb' }));
+app.use(cookieParser());
 
 // --- Security: SSRF Validation for User-Supplied OpenAI-Compatible Base URLs ---
 const BLOCKED_HOSTNAMES = new Set([
@@ -1424,6 +1432,17 @@ app.post('/api/ai/provider-chat', async (req, res) => {
     res.status(formatted.status).json({ error: formatted.message });
   }
 });
+
+// 12. Coding Studio 4-Mode AI Agent + Isolated Execution Runner + GitHub OAuth/Repo Routes
+registerStudioRoutes(app, {
+  getGeminiClient,
+  extractUsage: (response) => extractUsage(response as Parameters<typeof extractUsage>[0]),
+  formatApiError,
+  validatePublicHttpsBaseUrl,
+  knownProviderBases: KNOWN_PROVIDER_BASES,
+  paidOnlyProviders: PAID_ONLY_PROVIDERS,
+});
+registerGitHubRoutes(app);
 
 async function startServer() {
   const PORT = 3000;

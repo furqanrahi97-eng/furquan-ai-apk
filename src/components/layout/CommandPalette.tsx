@@ -89,7 +89,7 @@ export const CommandPalette: React.FC = () => {
       { id: 'nav-content', group: 'Navigate', label: 'Open AI Video Studio', hint: 'Gallery Clips, Timeline, Music & Video Export', icon: Film, run: () => { setActiveTab('content'); close(); } },
       { id: 'nav-files', group: 'Navigate', label: 'Open Secure File Manager', hint: 'Photos, Videos, PDFs, Docs & Exports', icon: FolderOpen, run: () => { setActiveTab('files'); close(); } },
       { id: 'nav-device', group: 'Navigate', label: 'Open Phone Control', hint: 'Permissions, Apps, Accessibility & Bridge', icon: Smartphone, run: () => { setActiveTab('device'); close(); } },
-      { id: 'nav-studio', group: 'Navigate', label: 'Open Web & Android App Studio', hint: 'Live Web Preview + Native Kotlin Compose', icon: Code2, run: () => { setActiveTab('studio'); close(); } },
+      { id: 'nav-studio', group: 'Navigate', label: 'Open Coding Studio & App Builder', hint: 'CodeMirror IDE, Live Preview, GitHub & Android', icon: Code2, run: () => { setActiveTab('studio'); close(); } },
       { id: 'nav-memory', group: 'Navigate', label: 'Open Memory Vault', hint: 'IndexedDB + Firebase Cloud Memory', icon: Database, run: () => { setActiveTab('memory'); close(); } },
       { id: 'nav-api', group: 'Navigate', label: 'Open AI Models & Keys', hint: 'Smart Router, Pricing Tiers & Token Usage', icon: KeyRound, run: () => { setActiveTab('api'); close(); } },
 

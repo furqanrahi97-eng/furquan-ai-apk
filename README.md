@@ -18,7 +18,7 @@
 - **Web & Native Android App Studio**:
   - **Web Builder**: Generates HTML/CSS/JS/React prototypes with live sandboxed preview, runtime console error capture, Auto-Fix, and ZIP export.
   - **Native Android Kotlin Builder**: Generates Android 16 / Jetpack Compose Gradle projects (`MainActivity.kt`, `build.gradle.kts`, `AndroidManifest.xml`), Gradle build error diagnostics, and downloadable ZIP with CI workflow.
-- **AI Content Studio**: Shorts, Reels, YouTube, and Post script packages with hooks, TTS voiceover preview, visual prompts, captions/hashtags, Content Calendar, and a mandatory User Approval gate.
+- **AI Video Studio & Free AI Video Generator**: Real Text-to-Video and Image-to-Video powered by free public Hugging Face Spaces (**LTX Video** and **Wan 2.2**) via a modular Python FastAPI backend (`video_backend/`) proxied at `/api/video/*`, with live Space inspection, Custom Space ID override, MP4 playback & download, **Custom FURQUAN Video Model** preparation lab, Timeline Video Editor, Scripts, Voiceover preview, and Content Calendar.
 - **Device, Android 16 Permissions & Companion Bridge**: Live runtime permission inspector, hardware diagnostics, Web Share Sheet, Screen Vision OCR, calls/SMS/WhatsApp drafting, and downloadable Node/Python/Termux local Companion Bridge scripts.
 - **Firebase Cloud Sync + Local-First Vault**: Works 100% offline with IndexedDB and Web Crypto AES-256-GCM local encryption; optional Google Sign-In syncs memories, chats, content plans, and append-only audit logs privately via Firebase Firestore.
 
@@ -48,16 +48,18 @@
 
 ### Prerequisites
 - Node.js 22+
+- Python 3.10+ (required for the FastAPI AI Video Generator backend in `video_backend/`)
 - Java 21 (Temurin JDK) & Android SDK (only required for local Android APK/AAB compilation)
 
 ### 1. Run Web + API Server Locally
 ```bash
 npm install
+pip install -r video_backend/requirements.txt
 cp .env.example .env
-# Edit .env and set GEMINI_API_KEY
+# Edit .env and set GEMINI_API_KEY (and optional HF_TOKEN for higher Hugging Face Space quotas)
 npm run dev
 ```
-The full-stack app runs at `http://localhost:3000`.
+The Express gateway starts on `http://localhost:3000` and supervises the Python FastAPI video service on `127.0.0.1:8001`.
 
 ### 2. Type Check & Production Web Build
 ```bash

@@ -35,9 +35,10 @@ import {
   type TransitionStyle,
   type VideoTimelineClip,
 } from '../../services/videoRenderer';
-import type { ContentProject } from '../../types/os';
+import type { ContentProject, VideoJobItem } from '../../types/os';
+import { AiVideoGenerator } from './AiVideoGenerator';
 
-type StudioMode = 'editor' | 'scripts';
+type StudioMode = 'ai-gen' | 'editor' | 'scripts';
 
 function readMediaInfo(file: File, url: string): Promise<{ durationSec: number; width: number; height: number }> {
   if (file.type.startsWith('image/')) {
@@ -79,7 +80,7 @@ export const ContentStudio: React.FC = () => {
     addWorkspaceFiles,
   } = useOSStore();
 
-  const [studioMode, setStudioMode] = useState<StudioMode>('editor');
+  const [studioMode, setStudioMode] = useState<StudioMode>('ai-gen');
 
   // === AI VIDEO EDITOR STATE ===
   const [clips, setClips] = useState<VideoTimelineClip[]>([]);
@@ -361,6 +362,37 @@ export const ContentStudio: React.FC = () => {
     addLog('success', 'VIDEO', `Downloaded ${filename}`);
   };
 
+  const handleSendAiVideoToTimeline = async (job: VideoJobItem) => {
+    const url = apiClient.getVideoDownloadUrl(job.job_id, false);
+    let clipUrl = url;
+    try {
+      const resp = await fetch(url);
+      if (resp.ok) {
+        const blob = await resp.blob();
+        clipUrl = URL.createObjectURL(blob);
+      }
+    } catch {
+      // Fallback directly to streaming endpoint
+    }
+    const dur = Math.max(1, Number(job.duration_sec || 2));
+    const newClip: VideoTimelineClip = {
+      id: `clip_ai_${job.job_id}_${Date.now()}`,
+      name: `AI ${job.provider.toUpperCase()} (${job.job_id.slice(0, 8)}).mp4`,
+      kind: 'video',
+      objectUrl: clipUrl,
+      sourceDurationSec: dur,
+      trimStartSec: 0,
+      trimEndSec: dur,
+      caption: '',
+      transition: 'fade',
+      fitMode: 'cover',
+    };
+    setClips((prev) => [...prev, newClip]);
+    setSelectedClipId(newClip.id);
+    setStudioMode('editor');
+    addLog('success', 'VIDEO', `Added generated MP4 (${job.job_id}) to Timeline Editor.`);
+  };
+
   const copyField = (key: string, text: string) => {
     void navigator.clipboard.writeText(text);
     setCopiedKey(key);
@@ -495,11 +527,20 @@ export const ContentStudio: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-1 p-1 rounded-xl bg-[#05050A] border border-white/[0.08]">
+        <div className="flex items-center gap-1 p-1 rounded-xl bg-[#05050A] border border-white/[0.08] overflow-x-auto">
+          <button
+            type="button"
+            onClick={() => setStudioMode('ai-gen')}
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
+              studioMode === 'ai-gen' ? 'bg-[#0088FF]/20 text-[#00F0FF]' : 'text-[#94A3B8] hover:text-[#F8FAFC]'
+            }`}
+          >
+            AI Generator
+          </button>
           <button
             type="button"
             onClick={() => setStudioMode('editor')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
               studioMode === 'editor' ? 'bg-[#00F0FF]/15 text-[#00F0FF]' : 'text-[#94A3B8] hover:text-[#F8FAFC]'
             }`}
           >
@@ -508,7 +549,7 @@ export const ContentStudio: React.FC = () => {
           <button
             type="button"
             onClick={() => setStudioMode('scripts')}
-            className={`px-3 py-1.5 rounded-lg text-xs font-medium cursor-pointer ${
+            className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap cursor-pointer ${
               studioMode === 'scripts' ? 'bg-[#00F0FF]/15 text-[#00F0FF]' : 'text-[#94A3B8] hover:text-[#F8FAFC]'
             }`}
           >
@@ -518,7 +559,9 @@ export const ContentStudio: React.FC = () => {
       </div>
 
       <div className="flex-1 overflow-y-auto p-5 pb-20 md:pb-6">
-        {studioMode === 'editor' ? (
+        {studioMode === 'ai-gen' ? (
+          <AiVideoGenerator onSendToTimeline={(job) => void handleSendAiVideoToTimeline(job)} />
+        ) : studioMode === 'editor' ? (
           <div className="grid grid-cols-1 xl:grid-cols-12 gap-5 max-w-6xl">
             {/* Left Column: Media Picker, AI Storyboard, Timeline Sequence */}
             <div className="xl:col-span-7 space-y-4">

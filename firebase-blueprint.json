@@ -279,6 +279,86 @@
         }
       },
       "required": ["ownerId", "actionType", "target", "decision", "detail", "createdAt"]
+    },
+    "VideoGenerationRecord": {
+      "title": "VideoGenerationRecord",
+      "description": "Metadata for a real free AI video generation job (MP4 binary stays on local server storage).",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "jobId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "provider": {
+          "type": "string",
+          "enum": ["ltx", "wan"]
+        },
+        "spaceId": {
+          "type": "string",
+          "minLength": 3,
+          "maxLength": 180
+        },
+        "mode": {
+          "type": "string",
+          "enum": ["t2v", "i2v"]
+        },
+        "prompt": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1500
+        },
+        "aspectRatio": {
+          "type": "string",
+          "enum": ["16:9", "9:16", "1:1"]
+        },
+        "durationSec": {
+          "type": "integer"
+        },
+        "resolution": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 16
+        },
+        "status": {
+          "type": "string",
+          "enum": ["queued", "running", "completed", "failed", "cancelled"]
+        },
+        "errorMessage": {
+          "type": "string",
+          "maxLength": 400
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "jobId",
+        "provider",
+        "spaceId",
+        "mode",
+        "prompt",
+        "aspectRatio",
+        "durationSec",
+        "resolution",
+        "status",
+        "errorMessage",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -305,6 +385,10 @@
     "/users/{userId}/auditLogs/{auditId}": {
       "schema": { "$ref": "#/entities/AuditLogRecord" },
       "description": "Append-only security audit log for sensitive action approvals and denials."
+    },
+    "/users/{userId}/videoJobs/{jobId}": {
+      "schema": { "$ref": "#/entities/VideoGenerationRecord" },
+      "description": "Owner-only AI Video Generator job metadata synced across sessions."
     }
   }
 }

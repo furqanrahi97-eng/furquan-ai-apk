@@ -27,6 +27,7 @@ import type {
   TerminalLog,
   ThemeMode,
   UsageRecord,
+  VideoJobItem,
   WorkspaceFileItem,
 } from '../types/os';
 import { vaultDb, listStoredSecretsMeta } from '../services/vaultDb';
@@ -37,6 +38,7 @@ import {
   deleteContentProjectFromCloud,
   deleteConversationFromCloud,
   deleteMemoryFromCloud,
+  deleteVideoJobFromCloud,
   ensureUserProfileDoc,
   pullCloudVault,
   signInWithGoogleAccount,
@@ -46,6 +48,7 @@ import {
   syncConversationHeaderToCloud,
   syncMemoryToCloud,
   syncMessageToCloud,
+  syncVideoJobToCloud,
   updateContentStatusInCloud,
 } from '../services/cloudSync';
 
@@ -686,8 +689,9 @@ interface OSStore {
   devConsoleErrors: string[];
   devPromptDraft: string;
 
-  // Content Studio
+  // Content & AI Video Studio
   contentProjects: ContentProject[];
+  videoJobs: VideoJobItem[];
 
   // Persistent Vault Stores
   memories: MemoryItem[];
@@ -779,7 +783,9 @@ interface OSStore {
   clearDevConsoleErrors: () => void;
   setDevPromptDraft: (prompt: string) => void;
 
-  // Content Studio
+  // Content & AI Video Studio Actions
+  saveVideoJob: (job: VideoJobItem) => Promise<void>;
+  deleteVideoJob: (jobId: string) => Promise<void>;
   saveContentProject: (project: ContentProject) => Promise<void>;
   updateContentProjectStatus: (id: string, status: ContentProject['approvalStatus']) => Promise<void>;
   deleteContentProject: (id: string) => Promise<void>;
@@ -933,6 +939,7 @@ export const useOSStore = create<OSStore>((set, get) => ({
   devPromptDraft: '',
 
   contentProjects: [],
+  videoJobs: [],
 
   memories: INITIAL_MEMORIES,
   routines: INITIAL_ROUTINES,
@@ -953,6 +960,7 @@ export const useOSStore = create<OSStore>((set, get) => ({
         contentProjects,
         auditLogs,
         swarmHistory,
+        videoJobs,
       ] = await Promise.all([
         vaultDb.getMemories(),
         vaultDb.getRoutines(),
@@ -964,6 +972,7 @@ export const useOSStore = create<OSStore>((set, get) => ({
         vaultDb.getContentProjects(),
         vaultDb.getAuditLogs(),
         vaultDb.getSwarmHistory(),
+        vaultDb.getVideoJobs(),
       ]);
 
       const secretMap = new Map(secretsMeta.map((s) => [s.id, s.maskedHint]));
@@ -999,6 +1008,7 @@ export const useOSStore = create<OSStore>((set, get) => ({
         activeConversationId: activeThread.id,
         messages: activeThread.messages,
         contentProjects: contentProjects.sort((a, b) => b.updatedAt - a.updatedAt),
+        videoJobs: videoJobs.sort((a, b) => b.created_at - a.created_at),
         auditLogs: auditLogs.sort((a, b) => b.timestamp - a.timestamp).slice(0, 150),
         swarmHistory: swarmHistory.sort((a, b) => b.createdAt - a.createdAt).slice(0, 30),
         providers: state.providers.map((p) =>
@@ -1120,6 +1130,25 @@ export const useOSStore = create<OSStore>((set, get) => ({
       }
       const mergedAudit = Array.from(audMap.values()).sort((a, b) => b.timestamp - a.timestamp).slice(0, 150);
 
+      // Merge AI video jobs metadata
+      const vidMap = new Map<string, VideoJobItem>();
+      st.videoJobs.forEach((v) => vidMap.set(v.job_id, v));
+      for (const cv of cloud.videoJobs) {
+        const local = vidMap.get(cv.job_id);
+        const mergedJob: VideoJobItem = local
+          ? {
+              ...cv,
+              ...local,
+              status: local.updated_at >= cv.updated_at ? local.status : cv.status,
+              has_video: local.has_video || cv.has_video,
+              file_size_bytes: local.file_size_bytes || cv.file_size_bytes,
+            }
+          : cv;
+        vidMap.set(cv.job_id, mergedJob);
+        void vaultDb.saveVideoJob(mergedJob).catch(() => {});
+      }
+      const mergedVideoJobs = Array.from(vidMap.values()).sort((a, b) => b.created_at - a.created_at);
+
       // Seed cloud with up to 5 local memories if cloud is brand new
       if (cloud.memories.length === 0 && st.memories.length > 0) {
         await Promise.all(
@@ -1136,6 +1165,7 @@ export const useOSStore = create<OSStore>((set, get) => ({
         activeConversationId: activeThread?.id ?? st.activeConversationId,
         messages: activeThread?.messages ?? st.messages,
         contentProjects: mergedContent,
+        videoJobs: mergedVideoJobs,
         auditLogs: mergedAudit,
         cloudSyncing: false,
         cloudLastSynced: Date.now(),
@@ -1737,6 +1767,29 @@ export const useOSStore = create<OSStore>((set, get) => ({
     }));
   },
 
+  saveVideoJob: async (job) => {
+    const normalized: VideoJobItem = { ...job, id: job.job_id || job.id };
+    await vaultDb.saveVideoJob(normalized).catch(() => {});
+    const cu = get().cloudUser;
+    if (cu?.emailVerified && ['queued', 'completed', 'failed', 'cancelled'].includes(normalized.status)) {
+      void syncVideoJobToCloud(cu.uid, normalized).catch(() => {});
+    }
+    set((s) => ({
+      videoJobs: [normalized, ...s.videoJobs.filter((j) => j.job_id !== normalized.job_id)].slice(0, 40),
+    }));
+  },
+
+  deleteVideoJob: async (jobId) => {
+    await vaultDb.deleteVideoJob(jobId).catch(() => {});
+    const cu = get().cloudUser;
+    if (cu?.emailVerified) {
+      void deleteVideoJobFromCloud(cu.uid, jobId).catch(() => {});
+    }
+    set((s) => ({
+      videoJobs: s.videoJobs.filter((j) => j.job_id !== jobId),
+    }));
+  },
+
   addMemory: async (item) => {
     const full: MemoryItem = {
       ...item,
@@ -1852,6 +1905,7 @@ export const useOSStore = create<OSStore>((set, get) => ({
       devSavedProjects: [],
       usageRecords: [],
       contentProjects: [],
+      videoJobs: [],
       auditLogs: [],
       swarmHistory: [],
     });

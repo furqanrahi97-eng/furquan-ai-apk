@@ -8,10 +8,11 @@ import type {
   ScheduledRoutine,
   SwarmExecutionRecord,
   UsageRecord,
+  VideoJobItem,
 } from '../types/os';
 
 const DB_NAME = 'aetheros_vault_v2';
-const DB_VERSION = 2;
+const DB_VERSION = 3;
 
 const STORES = {
   memories: 'memories',
@@ -25,6 +26,7 @@ const STORES = {
   contentProjects: 'contentProjects',
   auditLogs: 'auditLogs',
   swarmHistory: 'swarmHistory',
+  videoJobs: 'videoJobs',
 } as const;
 
 type StoreName = (typeof STORES)[keyof typeof STORES];
@@ -199,8 +201,12 @@ export const vaultDb = {
   getSwarmHistory: () => getAllFromStore<SwarmExecutionRecord>(STORES.swarmHistory),
   saveSwarmHistory: (item: SwarmExecutionRecord) => putInStore(STORES.swarmHistory, item),
 
+  getVideoJobs: () => getAllFromStore<VideoJobItem>(STORES.videoJobs),
+  saveVideoJob: (item: VideoJobItem) => putInStore(STORES.videoJobs, item),
+  deleteVideoJob: (id: string) => deleteFromStore(STORES.videoJobs, id),
+
   exportAllData: async () => {
-    const [memories, routines, macros, projects, usage, conversations, contentProjects, auditLogs, swarmHistory] =
+    const [memories, routines, macros, projects, usage, conversations, contentProjects, auditLogs, swarmHistory, videoJobs] =
       await Promise.all([
         getAllFromStore<MemoryItem>(STORES.memories),
         getAllFromStore<ScheduledRoutine>(STORES.routines),
@@ -211,6 +217,7 @@ export const vaultDb = {
         getAllFromStore<ContentProject>(STORES.contentProjects),
         getAllFromStore<AuditLogEntry>(STORES.auditLogs),
         getAllFromStore<SwarmExecutionRecord>(STORES.swarmHistory),
+        getAllFromStore<VideoJobItem>(STORES.videoJobs),
       ]);
     return {
       exportedAt: new Date().toISOString(),
@@ -226,6 +233,7 @@ export const vaultDb = {
       contentProjects,
       auditLogs,
       swarmHistory,
+      videoJobs,
     };
   },
 
@@ -238,6 +246,7 @@ export const vaultDb = {
       clearStore(STORES.contentProjects),
       clearStore(STORES.auditLogs),
       clearStore(STORES.swarmHistory),
+      clearStore(STORES.videoJobs),
     ]);
   },
 };

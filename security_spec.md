@@ -2,10 +2,10 @@
 
 ## 1. Data Invariants
 1. **Strict Owner Isolation**: Every user profile and subcollection document (`/users/{userId}/...`) can only be read, listed, created, updated, or deleted by the verified authenticated user whose `request.auth.uid == userId` and `request.auth.token.email_verified == true`.
-2. **Master Gate Parent Integrity**: Every subcollection document (`memories`, `conversations`, `contentProjects`, `auditLogs`) requires its parent `/users/{userId}` document to exist. Every `messages` document requires its parent `/users/{userId}/conversations/{conversationId}` document to exist.
-3. **Immutable Ownership & Timestamps**: `uid`, `ownerId`, `conversationId`, and `createdAt` can never be mutated after creation. Server timestamps (`request.time`) are strictly enforced on `createdAt` (create) and `updatedAt` (create/update).
+2. **Master Gate Parent Integrity**: Every subcollection document (`memories`, `conversations`, `contentProjects`, `auditLogs`, `videoJobs`) requires its parent `/users/{userId}` document to exist. Every `messages` document requires its parent `/users/{userId}/conversations/{conversationId}` document to exist.
+3. **Immutable Ownership & Timestamps**: `uid`, `ownerId`, `conversationId`, `jobId`, and `createdAt` can never be mutated after creation. Server timestamps (`request.time`) are strictly enforced on `createdAt` (create) and `updatedAt` (create/update).
 4. **No Shadow Fields or Oversized Payloads**: Every entity enforces `hasAll` + `hasOnly`, strict string `.size()` limits, bounded lists (`tags <= 10`, `hashtags <= 15`), and ID regex `^[a-zA-Z0-9_\-]+$` (`<= 128` chars).
-5. **Terminal State & Append-Only Protection**: `contentProjects` reaching `approvalStatus == 'exported'` are terminally locked against further modification. `auditLogs` are strictly append-only (`update` and `delete` denied).
+5. **Terminal State & Append-Only Protection**: `contentProjects` reaching `approvalStatus == 'exported'` and `videoJobs` reaching `'completed'` are terminally locked against further modification. `auditLogs` are strictly append-only (`update` and `delete` denied).
 
 ## 2. The "Dirty Dozen" Adversarial Payloads (Must All Return `PERMISSION_DENIED`)
 1. **Unauthenticated Read/Write**: Reading `/users/alice/memories/mem_1` with `auth == null`.

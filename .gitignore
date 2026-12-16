@@ -38,3 +38,12 @@ yarn-debug.log*
 .idea/
 .vscode/
 *.swp
+
+# Python FastAPI video backend & local generated media
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+video_storage_data/
+DRAFT_firestore.rules
+

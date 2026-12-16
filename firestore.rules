@@ -146,6 +146,36 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidVideoGenerationRecord(data, userId, jobId) {
+      return data.keys().hasAll([
+          'ownerId', 'jobId', 'provider', 'spaceId', 'mode', 'prompt',
+          'aspectRatio', 'durationSec', 'resolution', 'status', 'errorMessage',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'jobId', 'provider', 'spaceId', 'mode', 'prompt',
+          'aspectRatio', 'durationSec', 'resolution', 'status', 'errorMessage',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && isValidId(data.jobId)
+        && data.jobId.size() >= 4 && data.jobId.size() <= 64
+        && data.jobId == jobId
+        && data.provider in ['ltx', 'wan']
+        && data.spaceId is string && data.spaceId.size() >= 3 && data.spaceId.size() <= 180
+        && data.mode in ['t2v', 'i2v']
+        && data.prompt is string && data.prompt.size() >= 1 && data.prompt.size() <= 1500
+        && data.aspectRatio in ['16:9', '9:16', '1:1']
+        && data.durationSec is int && data.durationSec >= 1 && data.durationSec <= 12
+        && data.resolution is string && data.resolution.size() >= 2 && data.resolution.size() <= 16
+        && data.status in ['queued', 'running', 'completed', 'failed', 'cancelled']
+        && data.errorMessage is string && data.errorMessage.size() <= 400
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 1. User Profile (Owner-only, no blanket reads, no list)
@@ -266,6 +296,29 @@ service cloud.firestore {
           && userExists(userId);
         allow update: if false;
         allow delete: if false;
+      }
+
+      // 7. Video Generation Jobs Subcollection (Metadata only; terminal lock on 'completed')
+      match /videoJobs/{jobId} {
+        allow get: if isOwner(userId) && isValidId(jobId) && userExists(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid && userExists(userId);
+        allow create: if isOwner(userId)
+          && isValidId(jobId)
+          && isValidVideoGenerationRecord(incoming(), userId, jobId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userExists(userId);
+        allow update: if isOwner(userId)
+          && isValidId(jobId)
+          && isValidVideoGenerationRecord(incoming(), userId, jobId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().jobId == existing().jobId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && existing().status != 'completed'
+          && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'errorMessage', 'updatedAt'])
+          && userExists(userId);
+        allow delete: if isOwner(userId) && isValidId(jobId) && userExists(userId);
       }
     }
   }
