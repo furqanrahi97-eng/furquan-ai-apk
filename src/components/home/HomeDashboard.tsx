@@ -2,8 +2,10 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   Bot,
   Code2,
+  Download,
   Film,
   FolderOpen,
+  Image as ImageIcon,
   MessageSquare,
   Mic,
   MicOff,
@@ -583,14 +585,16 @@ export const HomeDashboard: React.FC = () => {
         </section>
 
         {/* Quick Task Shortcuts */}
-        <section className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+        <section className="grid grid-cols-2 sm:grid-cols-4 gap-3">
           {[
             { label: 'AI Chat', sub: 'Stream & Search', icon: MessageSquare, color: '#00F0FF', tab: 'command' as const },
             { label: 'Agent Team', sub: `${activeAgentsCount > 0 ? `${activeAgentsCount} active` : '10 specialists'}`, icon: Bot, color: '#C084FC', tab: 'swarm' as const },
+            { label: 'Image Studio', sub: 'FLUX, SDXL & Cutout', icon: ImageIcon, color: '#22D3EE', tab: 'image' as const },
             { label: 'Video Studio', sub: 'Edit & Render MP4', icon: Film, color: '#00FF88', tab: 'content' as const },
+            { label: 'Coding Studio', sub: 'IDE, Preview & GitHub', icon: Code2, color: '#F472B6', tab: 'studio' as const },
             { label: 'File Manager', sub: `${workspaceFiles.length} local items`, icon: FolderOpen, color: '#38BDF8', tab: 'files' as const },
             { label: 'Phone Control', sub: 'Kotlin & Intents', icon: Smartphone, color: '#FFB800', tab: 'device' as const },
-            { label: 'Coding Studio', sub: 'IDE, Preview & GitHub', icon: Code2, color: '#F472B6', tab: 'studio' as const },
+            { label: 'Downloads', sub: 'APK & Releases', icon: Download, color: '#34D399', tab: 'releases' as const },
           ].map((tile) => {
             const Icon = tile.icon;
             return (

@@ -41,6 +41,12 @@ const MemoryVault = lazy(() =>
 const ApiHub = lazy(() =>
   import('./components/api/ApiHub').then((m) => ({ default: m.ApiHub }))
 );
+const ImageStudio = lazy(() =>
+  import('./components/image/ImageStudio').then((m) => ({ default: m.ImageStudio }))
+);
+const ReleasesHub = lazy(() =>
+  import('./components/layout/ReleasesHub').then((m) => ({ default: m.ReleasesHub }))
+);
 
 interface BatteryManagerLike {
   level: number;
@@ -161,9 +167,11 @@ export default function App() {
                   {activeTab === 'studio' && <DevStudio />}
                   {activeTab === 'swarm' && <AgentSwarm />}
                   {activeTab === 'content' && <ContentStudio />}
+                  {activeTab === 'image' && <ImageStudio />}
                   {activeTab === 'files' && <FileManagerWorkspace />}
                   {activeTab === 'memory' && <MemoryVault />}
                   {activeTab === 'api' && <ApiHub />}
+                  {activeTab === 'releases' && <ReleasesHub />}
                 </Suspense>
               </motion.div>
             </AnimatePresence>

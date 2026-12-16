@@ -18,9 +18,11 @@
 - **Web & Native Android App Studio**:
   - **Web Builder**: Generates HTML/CSS/JS/React prototypes with live sandboxed preview, runtime console error capture, Auto-Fix, and ZIP export.
   - **Native Android Kotlin Builder**: Generates Android 16 / Jetpack Compose Gradle projects (`MainActivity.kt`, `build.gradle.kts`, `AndroidManifest.xml`), Gradle build error diagnostics, and downloadable ZIP with CI workflow.
-- **AI Video Studio & Free AI Video Generator**: Real Text-to-Video and Image-to-Video powered by free public Hugging Face Spaces (**LTX Video** and **Wan 2.2**) via a modular Python FastAPI backend (`video_backend/`) proxied at `/api/video/*`, with live Space inspection, Custom Space ID override, MP4 playback & download, **Custom FURQUAN Video Model** preparation lab, Timeline Video Editor, Scripts, Voiceover preview, and Content Calendar.
+- **AI Image Studio (₹0 Free Spaces)**: Text-to-Image generation and PNG background removal powered by verified public Hugging Face Spaces (`black-forest-labs/FLUX.1-schnell`, `ByteDance/SDXL-Lightning`, `not-lain/background-removal`) with live Space health checks, Custom Space ID override, workspace file archival, and one-click transfer into Video Studio.
+- **AI Video Studio & Free AI Video Generator**: Real Text-to-Video and Image-to-Video powered by free public Hugging Face Spaces (**LTX Video** and **Wan 2.2**) via a modular Python FastAPI backend (`video_backend/`) proxied at `/api/video/*` with automatic pure-Node.js Gradio REST/SSE fallback on Cloud Run / Node-only containers, Custom Space ID override, MP4 playback & download, Timeline Video Editor, Scripts, Voiceover preview, and Content Calendar.
+- **Downloads & Release Center**: Dedicated release hub displaying GitHub APK/AAB artifacts, SHA-256 verification status, and direct install guidance.
 - **Device, Android 16 Permissions & Companion Bridge**: Live runtime permission inspector, hardware diagnostics, Web Share Sheet, Screen Vision OCR, calls/SMS/WhatsApp drafting, and downloadable Node/Python/Termux local Companion Bridge scripts.
-- **Firebase Cloud Sync + Local-First Vault**: Works 100% offline with IndexedDB and Web Crypto AES-256-GCM local encryption; optional Google Sign-In syncs memories, chats, content plans, and append-only audit logs privately via Firebase Firestore.
+- **Firebase Cloud Sync + Local-First Vault**: Works 100% offline with IndexedDB and Web Crypto AES-256-GCM local encryption; optional Google Sign-In syncs memories, chats, video jobs, content plans, and append-only audit logs privately via Firebase Firestore.
 
 ---
 

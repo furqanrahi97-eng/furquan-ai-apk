@@ -3,11 +3,13 @@ export type NavTab =
   | 'command'
   | 'swarm'
   | 'content'
+  | 'image'
   | 'files'
   | 'api'
   | 'device'
   | 'studio'
-  | 'memory';
+  | 'memory'
+  | 'releases';
 
 export type SafetyMode = 'autonomous' | 'safe';
 
@@ -366,5 +368,34 @@ export interface CustomVideoLabOverview {
   preprocessing_presets: Array<{ id: string; label: string }>;
   datasets: CustomVideoDataset[];
   models: CustomVideoModelSpec[];
+}
+
+export type ImageProviderId = 'fastsd-cpu' | 'flux-schnell' | 'sdxl-lightning' | 'bg-remove';
+
+export interface ImageProviderCapability {
+  id: ImageProviderId;
+  name: string;
+  defaultSpaceId: string;
+  activeSpaceId: string;
+  stage: string;
+  available: boolean;
+  mode: 't2i' | 'bg_remove';
+  supportsAspectRatio: boolean;
+  supportsSteps: boolean;
+}
+
+export interface ImageGenRecord {
+  id: string;
+  provider: ImageProviderId;
+  spaceId: string;
+  mode: 't2i' | 'bg_remove';
+  prompt: string;
+  aspectRatio: string;
+  width: number;
+  height: number;
+  mimeType: string;
+  sizeBytes: number;
+  downloadUrl: string;
+  createdAt: number;
 }
 

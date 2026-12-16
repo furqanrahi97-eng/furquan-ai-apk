@@ -9,6 +9,7 @@ import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { registerGitHubRoutes } from './server/githubRoutes.ts';
 import { registerStudioRoutes } from './server/studioAiRoutes.ts';
 import { registerVideoProxy } from './server/videoProxy.ts';
+import { registerImageRoutes } from './server/imageRoutes.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -1443,9 +1444,10 @@ registerStudioRoutes(app, {
   paidOnlyProviders: PAID_ONLY_PROVIDERS,
 });
 registerGitHubRoutes(app);
+registerImageRoutes(app);
 
 async function startServer() {
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
 
   if (process.env.NODE_ENV !== 'production') {
     const { createServer: createViteServer } = await import('vite');

@@ -5,6 +5,9 @@ import type {
   CustomVideoLabOverview,
   CustomVideoModelSpec,
   DevFile,
+  ImageGenRecord,
+  ImageProviderCapability,
+  ImageProviderId,
   SubAgentRole,
   VideoAspectRatio,
   VideoGenMode,
@@ -705,4 +708,57 @@ export const apiClient = {
     const data = await res.json();
     return data.model as CustomVideoModelSpec;
   },
+
+  // --- AI Image Studio ---
+
+  getImageProviders: async (opts?: { fluxSpace?: string; sdxlSpace?: string; bgSpace?: string }) => {
+    const qs = new URLSearchParams();
+    if (opts?.fluxSpace?.trim()) qs.set('flux_space', opts.fluxSpace.trim());
+    if (opts?.sdxlSpace?.trim()) qs.set('sdxl_space', opts.sdxlSpace.trim());
+    if (opts?.bgSpace?.trim()) qs.set('bg_space', opts.bgSpace.trim());
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const res = await fetch(resolveApiUrl(`/api/image/providers${suffix}`));
+    if (!res.ok) throw new Error(await parseApiError(res, 'Failed to inspect image providers'));
+    return (await res.json()) as { providers: ImageProviderCapability[] };
+  },
+
+  listImageHistory: async () => {
+    const res = await fetch(resolveApiUrl('/api/image/history'));
+    if (!res.ok) throw new Error(await parseApiError(res, 'Failed to load image history'));
+    const data = await res.json();
+    return (data.items ?? []) as ImageGenRecord[];
+  },
+
+  generateAiImage: async (payload: {
+    provider: Exclude<ImageProviderId, 'bg-remove'>;
+    prompt: string;
+    aspectRatio: string;
+    steps: number;
+    spaceId?: string;
+  }) => {
+    const res = await fetch(resolveApiUrl('/api/image/generate'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!res.ok) throw new Error(await parseApiError(res, 'Image generation failed'));
+    const data = await res.json();
+    return data.item as ImageGenRecord;
+  },
+
+  removeImageBackground: async (file: File, spaceId?: string) => {
+    const form = new FormData();
+    form.append('image', file);
+    if (spaceId?.trim()) form.append('spaceId', spaceId.trim());
+    const res = await fetch(resolveApiUrl('/api/image/remove-bg'), {
+      method: 'POST',
+      body: form,
+    });
+    if (!res.ok) throw new Error(await parseApiError(res, 'Background removal failed'));
+    const data = await res.json();
+    return data.item as ImageGenRecord;
+  },
+
+  getImageDownloadUrl: (id: string, download = false) =>
+    resolveApiUrl(`/api/image/download/${encodeURIComponent(id)}${download ? '?download=true' : ''}`),
 };
