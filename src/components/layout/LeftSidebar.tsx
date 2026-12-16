@@ -17,6 +17,7 @@ import {
   MoreHorizontal,
   Plus,
   Settings,
+  ShieldCheck,
   Smartphone,
   Sun,
   X,
@@ -45,7 +46,6 @@ const NAV_ITEMS: Array<{
 ];
 
 const MOBILE_PRIMARY = NAV_ITEMS.filter((item) => item.primaryMobile);
-const MOBILE_SECONDARY = NAV_ITEMS.filter((item) => !item.primaryMobile);
 
 export const LeftSidebar: React.FC = () => {
   const {
@@ -59,9 +59,24 @@ export const LeftSidebar: React.FC = () => {
     themeMode,
     setThemeMode,
     setSettingsOpen,
+    isAdmin,
   } = useOSStore();
 
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+
+  const visibleNavItems = isAdmin
+    ? [
+        ...NAV_ITEMS,
+        {
+          id: 'admin' as NavTab,
+          label: 'Admin Console',
+          shortLabel: 'Admin',
+          icon: ShieldCheck,
+          primaryMobile: false,
+        },
+      ]
+    : NAV_ITEMS;
+  const visibleMobileSecondary = visibleNavItems.filter((item) => !item.primaryMobile);
 
   const cycleTheme = () => {
     const order: ThemeMode[] = ['dark', 'oled', 'light'];
@@ -69,7 +84,7 @@ export const LeftSidebar: React.FC = () => {
     setThemeMode(next);
   };
 
-  const secondaryActive = MOBILE_SECONDARY.some((item) => item.id === activeTab);
+  const secondaryActive = visibleMobileSecondary.some((item) => item.id === activeTab);
 
   return (
     <>
@@ -95,7 +110,7 @@ export const LeftSidebar: React.FC = () => {
         </div>
 
         <nav className="flex-1 px-2.5 py-1 space-y-1 overflow-y-auto" aria-label="Primary FURQUAN AI navigation">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
             return (
@@ -217,7 +232,7 @@ export const LeftSidebar: React.FC = () => {
             </div>
 
             <div className="grid grid-cols-2 gap-2">
-              {MOBILE_SECONDARY.map((item) => {
+              {visibleMobileSecondary.map((item) => {
                 const Icon = item.icon;
                 const active = activeTab === item.id;
                 return (

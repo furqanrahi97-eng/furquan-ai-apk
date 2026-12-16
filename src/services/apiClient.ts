@@ -1,6 +1,8 @@
 import type {
   ActionProposal,
+  AdUnitConfig,
   ChatSource,
+  CreditStatus,
   CustomVideoDataset,
   CustomVideoLabOverview,
   CustomVideoModelSpec,
@@ -8,6 +10,8 @@ import type {
   ImageGenRecord,
   ImageProviderCapability,
   ImageProviderId,
+  MonetizationAnalytics,
+  RemoteAdConfig,
   SubAgentRole,
   VideoAspectRatio,
   VideoGenMode,
@@ -15,6 +19,45 @@ import type {
   VideoProviderCapability,
   VideoProviderId,
 } from '../types/os';
+import { auth } from '../firebase';
+
+const DEVICE_ID_STORAGE_KEY = 'furquan_device_id_v1';
+
+function getOrCreateDeviceId(): string {
+  if (typeof window === 'undefined') return 'dev_ssr_guest';
+  try {
+    const existing = window.localStorage.getItem(DEVICE_ID_STORAGE_KEY);
+    if (existing && /^[a-zA-Z0-9_-]{6,128}$/.test(existing)) {
+      return existing;
+    }
+    const randomPart =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID().replace(/-/g, '')
+        : `${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 12)}`;
+    const nextId = `fq_${randomPart}`.slice(0, 64);
+    window.localStorage.setItem(DEVICE_ID_STORAGE_KEY, nextId);
+    return nextId;
+  } catch {
+    return 'fq_ephemeral_guest';
+  }
+}
+
+async function getMonetizationHeaders(json = true): Promise<Record<string, string>> {
+  const headers: Record<string, string> = {
+    'x-furquan-device-id': getOrCreateDeviceId(),
+  };
+  if (json) headers['Content-Type'] = 'application/json';
+  try {
+    const user = auth.currentUser;
+    if (user) {
+      const token = await user.getIdToken();
+      if (token) headers.Authorization = `Bearer ${token}`;
+    }
+  } catch {
+    // fallback to device id header when unauthenticated
+  }
+  return headers;
+}
 
 function normalizeVideoJob(raw: Record<string, unknown>): VideoJobItem {
   const jobId = String(raw.job_id ?? raw.id ?? '');
@@ -761,4 +804,136 @@ export const apiClient = {
 
   getImageDownloadUrl: (id: string, download = false) =>
     resolveApiUrl(`/api/image/download/${encodeURIComponent(id)}${download ? '?download=true' : ''}`),
+
+  // --- Google AdMob Monetization, Daily Free Credits & Admin ---
+
+  getMonetizationConfig: async () => {
+    const res = await fetch(resolveApiUrl('/api/monetization/config'), {
+      headers: await getMonetizationHeaders(false),
+    });
+    if (!res.ok) throw new Error(await parseApiError(res, 'Failed to load AdMob remote config'));
+    return (await res.json()) as {
+      config: RemoteAdConfig;
+      adUnits: AdUnitConfig;
+      admobReportingConfigured: boolean;
+      ssvStrictMode: boolean;
+      ssvCallbackPath: string;
+    };
+  },
+
+  getCreditStatus: async () => {
+    const res = await fetch(resolveApiUrl('/api/monetization/credits'), {
+      headers: await getMonetizationHeaders(false),
+    });
+    if (!res.ok) throw new Error(await parseApiError(res, 'Failed to load credit balance'));
+    return (await res.json()) as CreditStatus;
+  },
+
+  consumeCredits: async (amount = 1, feature = 'ai_task') => {
+    const res = await fetch(resolveApiUrl('/api/monetization/credits/consume'), {
+      method: 'POST',
+      headers: await getMonetizationHeaders(true),
+      body: JSON.stringify({ amount, feature }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      throw Object.assign(new Error(data.error || `Insufficient credits (${res.status})`), data, {
+        status: res.status,
+      });
+    }
+    return data as {
+      ok: boolean;
+      consumed: number;
+      dailyFreeRemaining: number;
+      bonusCredits: number;
+      totalAvailable: number;
+    };
+  },
+
+  createRewardSession: async (placement = 'credits_hub') => {
+    const res = await fetch(resolveApiUrl('/api/monetization/reward/session'), {
+      method: 'POST',
+      headers: await getMonetizationHeaders(true),
+      body: JSON.stringify({ placement }),
+    });
+    if (!res.ok) throw new Error(await parseApiError(res, 'Unable to start reward ad session'));
+    return (await res.json()) as {
+      rewardNonce: string;
+      actorKey: string;
+      rewardAmount: number;
+      expiresInSec: number;
+    };
+  },
+
+  claimRewardCredits: async (rewardNonce: string, adRewardVerified: boolean) => {
+    const res = await fetch(resolveApiUrl('/api/monetization/reward/claim'), {
+      method: 'POST',
+      headers: await getMonetizationHeaders(true),
+      body: JSON.stringify({ rewardNonce, adRewardVerified }),
+    });
+    if (!res.ok) throw new Error(await parseApiError(res, 'Reward credit claim failed'));
+    return (await res.json()) as {
+      ok: boolean;
+      grantedCredits: number;
+      ssvVerified: boolean;
+      dailyFreeRemaining: number;
+      bonusCredits: number;
+      totalAvailable: number;
+      rewardsClaimedToday: number;
+      dailyRewardLimit: number;
+      remainingRewardsToday: number;
+    };
+  },
+
+  recordAdTelemetry: async (
+    eventType:
+      | 'banner_impression'
+      | 'interstitial_impression'
+      | 'app_open_impression'
+      | 'feature_usage'
+      | 'active_ping',
+    placement = 'general'
+  ) => {
+    const res = await fetch(resolveApiUrl('/api/monetization/telemetry'), {
+      method: 'POST',
+      headers: await getMonetizationHeaders(true),
+      body: JSON.stringify({ eventType, placement }),
+    });
+    if (!res.ok) return { ok: false };
+    return (await res.json()) as { ok: boolean };
+  },
+
+  checkAdminStatus: async () => {
+    const res = await fetch(resolveApiUrl('/api/monetization/admin/me'), {
+      headers: await getMonetizationHeaders(false),
+    });
+    if (!res.ok) {
+      return { authenticated: false, email: null as string | null, emailVerified: false, isAdmin: false };
+    }
+    return (await res.json()) as {
+      authenticated: boolean;
+      email: string | null;
+      emailVerified: boolean;
+      isAdmin: boolean;
+    };
+  },
+
+  updateAdminConfig: async (patch: Partial<RemoteAdConfig>) => {
+    const res = await fetch(resolveApiUrl('/api/monetization/admin/config'), {
+      method: 'PUT',
+      headers: await getMonetizationHeaders(true),
+      body: JSON.stringify(patch),
+    });
+    if (!res.ok) throw new Error(await parseApiError(res, 'Failed to update AdMob remote config'));
+    return (await res.json()) as { config: RemoteAdConfig; adUnits: AdUnitConfig };
+  },
+
+  getAdminAnalytics: async () => {
+    const res = await fetch(resolveApiUrl('/api/monetization/admin/analytics'), {
+      headers: await getMonetizationHeaders(false),
+    });
+    if (!res.ok) throw new Error(await parseApiError(res, 'Failed to load admin analytics'));
+    return (await res.json()) as MonetizationAnalytics;
+  },
 };
+

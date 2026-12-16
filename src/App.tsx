@@ -1,12 +1,13 @@
 import { lazy, Suspense, useEffect } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
-import { Loader2, WifiOff } from 'lucide-react';
+import { Loader2, WifiOff, Wrench } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
 import { auth } from './firebase';
 import { useOSStore } from './store/useOSStore';
 import { useOnlineStatus } from './hooks/usePWA';
 import { useWakeWordListener } from './hooks/useWakeWord';
 import { bridgeClient } from './services/bridgeClient';
+import { admobService } from './services/admobService';
 import { ErrorBoundary } from './components/layout/ErrorBoundary';
 import { TopHeader } from './components/layout/TopHeader';
 import { LeftSidebar } from './components/layout/LeftSidebar';
@@ -14,6 +15,7 @@ import { RightActivityDrawer } from './components/layout/RightActivityDrawer';
 import { SettingsModal } from './components/layout/SettingsModal';
 import { StartupSplash } from './components/layout/StartupSplash';
 import { CommandPalette } from './components/layout/CommandPalette';
+import { CreditsRewardModal } from './components/monetization/CreditsRewardModal';
 import { CommandHub } from './components/command/CommandHub';
 
 // Lazy-load secondary workspaces to keep initial bundle snappy on Android WebView & mobile
@@ -47,6 +49,11 @@ const ImageStudio = lazy(() =>
 const ReleasesHub = lazy(() =>
   import('./components/layout/ReleasesHub').then((m) => ({ default: m.ReleasesHub }))
 );
+const AdminMonetizationDashboard = lazy(() =>
+  import('./components/monetization/AdminMonetizationDashboard').then((m) => ({
+    default: m.AdminMonetizationDashboard,
+  }))
+);
 
 interface BatteryManagerLike {
   level: number;
@@ -70,11 +77,20 @@ export default function App() {
   const setBatteryInfo = useOSStore((s) => s.setBatteryInfo);
   const setBridgeConnection = useOSStore((s) => s.setBridgeConnection);
   const addLog = useOSStore((s) => s.addLog);
+  const refreshMonetization = useOSStore((s) => s.refreshMonetization);
+  const monetizationConfig = useOSStore((s) => s.monetizationConfig);
+  const isAdmin = useOSStore((s) => s.isAdmin);
+  const signInWithGoogle = useOSStore((s) => s.signInWithGoogle);
+  const setActiveTab = useOSStore((s) => s.setActiveTab);
   const isOnline = useOnlineStatus();
   useWakeWordListener();
 
   useEffect(() => {
     void hydrateFromVault();
+    void refreshMonetization().then(() => {
+      const state = useOSStore.getState();
+      void admobService.maybeShowAppOpenAd(state.monetizationConfig, state.adUnits);
+    });
 
     // Firebase Auth state listener — gates all Firestore reads/writes until authReady
     const unsubAuth = onAuthStateChanged(auth, (fbUser) => {
@@ -136,7 +152,7 @@ export default function App() {
         batteryRef.removeEventListener('chargingchange', syncBattery);
       }
     };
-  }, [hydrateFromVault, setCloudAuthState, setBatteryInfo, setBridgeConnection, addLog]);
+  }, [hydrateFromVault, refreshMonetization, setCloudAuthState, setBatteryInfo, setBridgeConnection, addLog]);
 
   return (
     <ErrorBoundary>
@@ -172,6 +188,7 @@ export default function App() {
                   {activeTab === 'memory' && <MemoryVault />}
                   {activeTab === 'api' && <ApiHub />}
                   {activeTab === 'releases' && <ReleasesHub />}
+                  {activeTab === 'admin' && <AdminMonetizationDashboard />}
                 </Suspense>
               </motion.div>
             </AnimatePresence>
@@ -191,6 +208,32 @@ export default function App() {
 
         {/* Tabbed Settings, Cloud Sync & Audit Log Modal */}
         <SettingsModal />
+
+        {/* Daily Free Credits & Voluntary Rewarded Ad Modal */}
+        <CreditsRewardModal />
+
+        {/* Remote Maintenance Mode Gate (Owner Admin retains access to disable maintenance) */}
+        {monetizationConfig.maintenanceMode && !isAdmin && (
+          <div className="fixed inset-0 z-50 bg-[#05050A]/95 backdrop-blur-md flex items-center justify-center p-6">
+            <div className="max-w-md w-full rounded-2xl cyber-panel border border-[#FFB800]/40 p-6 text-center space-y-4">
+              <Wrench className="w-10 h-10 text-[#FFB800] mx-auto" />
+              <h2 className="text-lg font-bold text-[#F8FAFC]">Scheduled Maintenance</h2>
+              <p className="text-xs text-[#CBD5E1] leading-relaxed">
+                {monetizationConfig.maintenanceMessage}
+              </p>
+              <button
+                type="button"
+                onClick={() => {
+                  setActiveTab('admin');
+                  void signInWithGoogle();
+                }}
+                className="text-[11px] text-[#00F0FF] hover:underline cursor-pointer"
+              >
+                Owner Admin Sign-In
+              </button>
+            </div>
+          </div>
+        )}
 
         {/* PWA Offline Indicator */}
         {!isOnline && (

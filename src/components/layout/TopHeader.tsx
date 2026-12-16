@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Cloud,
   CloudOff,
+  Coins,
   Download,
   Laptop,
   Loader2,
@@ -14,6 +15,7 @@ import {
   Search,
   Settings,
   Shield,
+  ShieldCheck,
   Smartphone,
   Wifi,
   WifiOff,
@@ -54,6 +56,10 @@ export const TopHeader: React.FC = () => {
 
   const freeAiMode = useOSStore((s) => s.freeAiMode);
   const providers = useOSStore((s) => s.providers);
+  const creditStatus = useOSStore((s) => s.creditStatus);
+  const setCreditsModalOpen = useOSStore((s) => s.setCreditsModalOpen);
+  const isAdmin = useOSStore((s) => s.isAdmin);
+  const activeTab = useOSStore((s) => s.activeTab);
   const isOnline = useOnlineStatus();
   const { isInstallable, isInstalled, isIOS, install } = usePWAInstall();
   const [modelOpen, setModelOpen] = useState(false);
@@ -200,6 +206,34 @@ export const TopHeader: React.FC = () => {
             >
               <LogIn className="w-3.5 h-3.5" />
               <span>Cloud Sign-In</span>
+            </button>
+          )}
+
+          {/* Daily Free Credits & Voluntary Rewarded Ads Trigger */}
+          <button
+            type="button"
+            onClick={() => setCreditsModalOpen(true)}
+            title="Daily Free Credits & Rewarded Ad Bonus"
+            className="inline-flex items-center gap-1.5 px-2.5 h-9 rounded-lg bg-[#00F0FF]/10 border border-[#00F0FF]/35 text-[#00F0FF] hover:bg-[#00F0FF]/20 text-xs font-semibold tabular-nums whitespace-nowrap cursor-pointer"
+          >
+            <Coins className="w-3.5 h-3.5" />
+            <span>{creditStatus.totalAvailable}</span>
+            <span className="hidden xl:inline text-[11px] font-medium text-[#CBD5E1]">Credits</span>
+          </button>
+
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('admin')}
+              title="Owner AdMob & Monetization Admin Console"
+              className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 h-9 rounded-lg border text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer ${
+                activeTab === 'admin'
+                  ? 'bg-[#00FF88]/20 border-[#00FF88]/50 text-[#00FF88]'
+                  : 'bg-[#0D1117] border-white/[0.1] text-[#00FF88] hover:border-[#00FF88]/45'
+              }`}
+            >
+              <ShieldCheck className="w-3.5 h-3.5" />
+              <span className="hidden 2xl:inline">Admin</span>
             </button>
           )}
 

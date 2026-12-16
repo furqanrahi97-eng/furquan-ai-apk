@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
+  Coins,
   Download,
   Eraser,
   Film,
@@ -13,6 +14,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiClient } from '../../services/apiClient';
+import { admobService } from '../../services/admobService';
 import { useOSStore } from '../../store/useOSStore';
 import type { ImageGenRecord, ImageProviderCapability, ImageProviderId } from '../../types/os';
 
@@ -23,7 +25,17 @@ function formatBytes(bytes: number): string {
 }
 
 export const ImageStudio: React.FC = () => {
-  const { addLog, addWorkspaceFiles, sendFilesToVideoStudio, setActiveTab } = useOSStore();
+  const {
+    addLog,
+    addWorkspaceFiles,
+    sendFilesToVideoStudio,
+    setActiveTab,
+    creditStatus,
+    consumeFeatureCredit,
+    setCreditsModalOpen,
+    monetizationConfig,
+    adUnits,
+  } = useOSStore();
 
   const [providers, setProviders] = useState<ImageProviderCapability[]>([]);
   const [loadingProviders, setLoadingProviders] = useState(true);
@@ -98,27 +110,34 @@ export const ImageStudio: React.FC = () => {
     e.preventDefault();
     if (generating) return;
 
+    if (selectedProvider === 'bg-remove' && !uploadFile) {
+      setErrorMsg('Upload an image to remove its background.');
+      return;
+    }
+    if (selectedProvider !== 'bg-remove' && !prompt.trim()) {
+      setErrorMsg('Enter an image prompt.');
+      return;
+    }
+
+    const hasCredit = await consumeFeatureCredit('image_gen', 1);
+    if (!hasCredit) {
+      setErrorMsg('Daily free credits used up. Watch a voluntary Rewarded Ad in the Credits popup to earn bonus credits.');
+      return;
+    }
+
     setGenerating(true);
+    admobService.setAiBusy(true);
     setErrorMsg(null);
+    let completedSuccess = false;
     try {
       let item: ImageGenRecord;
-      if (selectedProvider === 'bg-remove') {
-        if (!uploadFile) {
-          setErrorMsg('Upload an image to remove its background.');
-          setGenerating(false);
-          return;
-        }
+      if (selectedProvider === 'bg-remove' && uploadFile) {
         addLog('agent', 'IMAGE', `Removing background via ${activeCap?.activeSpaceId ?? 'hysts-mcp/rembg'}...`);
         item = await apiClient.removeImageBackground(uploadFile, spaceOverride.trim() || undefined);
       } else {
-        if (!prompt.trim()) {
-          setErrorMsg('Enter an image prompt.');
-          setGenerating(false);
-          return;
-        }
         addLog('agent', 'IMAGE', `Generating image via ${activeCap?.name ?? selectedProvider}...`);
         item = await apiClient.generateAiImage({
-          provider: selectedProvider,
+          provider: selectedProvider as Exclude<ImageProviderId, 'bg-remove'>,
           prompt: prompt.trim(),
           aspectRatio,
           steps,
@@ -144,12 +163,17 @@ export const ImageStudio: React.FC = () => {
         },
       ]);
       addLog('success', 'IMAGE', `Generated image ready (${formatBytes(item.sizeBytes)}).`);
+      completedSuccess = true;
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Image generation failed.';
       setErrorMsg(msg);
       addLog('error', 'IMAGE', msg);
     } finally {
       setGenerating(false);
+      admobService.setAiBusy(false);
+      if (completedSuccess) {
+        void admobService.maybeShowPostTaskInterstitial('image', monetizationConfig, adUnits);
+      }
     }
   };
 
@@ -184,6 +208,14 @@ export const ImageStudio: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setCreditsModalOpen(true)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#00F0FF]/10 border border-[#00F0FF]/35 text-xs font-semibold text-[#00F0FF] hover:bg-[#00F0FF]/20 whitespace-nowrap cursor-pointer"
+          >
+            <Coins className="w-3.5 h-3.5" />
+            <span>{creditStatus.totalAvailable} Credits · +Earn</span>
+          </button>
           <button
             type="button"
             onClick={() => setShowSpaceInput((v) => !v)}

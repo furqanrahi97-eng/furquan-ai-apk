@@ -37,6 +37,8 @@ import { speakWithLipSync } from '../../services/ttsHelper';
 import { routeAssistantIntent } from '../../services/intentRouter';
 import { VoiceOrbCanvas } from './VoiceOrbCanvas';
 import { SafeMarkdown } from './SafeMarkdown';
+import { AdBannerSlot } from '../monetization/AdBannerSlot';
+import { admobService } from '../../services/admobService';
 import type { ActionProposal } from '../../types/os';
 
 interface SpeechRecognitionEventLike {
@@ -404,6 +406,7 @@ export const CommandHub: React.FC = () => {
     setLiveTranscript('');
     setHomeDashboardOpen(false);
     setIsSending(true);
+    admobService.setAiBusy(true);
     setOrbState('thinking');
     setSubAgent('orchestrator', 'working', `Routing: ${finalPrompt.slice(0, 44)}`);
     addLog('info', 'COMMAND', `User: "${finalPrompt.slice(0, 100)}"`);
@@ -702,6 +705,7 @@ export const CommandHub: React.FC = () => {
       setOrbState('idle');
     } finally {
       setIsSending(false);
+      admobService.setAiBusy(false);
     }
   };
 
@@ -1573,6 +1577,10 @@ export const CommandHub: React.FC = () => {
               </button>
             )}
           </form>
+
+          <div className="mt-2">
+            <AdBannerSlot placement="chat" />
+          </div>
         </div>
       </div>
     </div>

@@ -20,3 +20,6 @@
 10. **Array Exhaustion (Denial of Wallet)**: Creating a `MemoryRecord` with 11+ items in `tags` or non-string tag elements.
 11. **Terminal State Bypass**: Updating a `ContentProjectRecord` whose `existing().approvalStatus == 'exported'` back to `'draft'`.
 12. **Audit Log Tampering**: Updating or deleting an existing `/users/alice/auditLogs/aud_1` record.
+13. **Non-Admin Remote Config Tampering**: Verified user `bob` attempting to write `/appConfig/monetization` (`isAdmin()` required).
+14. **Credit Ledger Inflation**: User attempting to create `/users/alice/monetization/credits` with `bonusCredits: 500` or jump `rewardsClaimedToday` by more than `1`.
+15. **Ad Telemetry Scraping**: Non-admin user attempting `list` or `get` on `/adMetrics`.

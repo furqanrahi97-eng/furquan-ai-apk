@@ -20,6 +20,13 @@ service cloud.firestore {
       return isVerifiedUser() && request.auth.uid == userId;
     }
 
+    function isAdmin() {
+      return isVerifiedUser() && (
+        request.auth.token.email in ['jahangir.faiz590@gmail.com', 'furqanrahi97@gmail.com']
+        || exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
     function isValidId(id) {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
@@ -176,6 +183,79 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidRemoteAdConfig(data) {
+      return data.keys().hasAll([
+          'enabled', 'testMode', 'bannerHomeEnabled', 'bannerChatEnabled',
+          'interstitialImageEnabled', 'interstitialVideoEnabled', 'appOpenEnabled',
+          'rewardedEnabled', 'dailyFreeCredits', 'rewardedAdCredits',
+          'dailyRewardLimit', 'interstitialCooldownSec', 'maxInterstitialsPerDay',
+          'maintenanceMode', 'maintenanceMessage', 'childDirected',
+          'underAgeOfConsent', 'updatedBy', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'enabled', 'testMode', 'bannerHomeEnabled', 'bannerChatEnabled',
+          'interstitialImageEnabled', 'interstitialVideoEnabled', 'appOpenEnabled',
+          'rewardedEnabled', 'dailyFreeCredits', 'rewardedAdCredits',
+          'dailyRewardLimit', 'interstitialCooldownSec', 'maxInterstitialsPerDay',
+          'maintenanceMode', 'maintenanceMessage', 'childDirected',
+          'underAgeOfConsent', 'updatedBy', 'updatedAt'
+        ])
+        && data.enabled is bool
+        && data.testMode is bool
+        && data.bannerHomeEnabled is bool
+        && data.bannerChatEnabled is bool
+        && data.interstitialImageEnabled is bool
+        && data.interstitialVideoEnabled is bool
+        && data.appOpenEnabled is bool
+        && data.rewardedEnabled is bool
+        && data.dailyFreeCredits is int && data.dailyFreeCredits >= 1 && data.dailyFreeCredits <= 100
+        && data.rewardedAdCredits is int && data.rewardedAdCredits >= 1 && data.rewardedAdCredits <= 50
+        && data.dailyRewardLimit is int && data.dailyRewardLimit >= 0 && data.dailyRewardLimit <= 30
+        && data.interstitialCooldownSec is int && data.interstitialCooldownSec >= 15 && data.interstitialCooldownSec <= 3600
+        && data.maxInterstitialsPerDay is int && data.maxInterstitialsPerDay >= 0 && data.maxInterstitialsPerDay <= 50
+        && data.maintenanceMode is bool
+        && data.maintenanceMessage is string && data.maintenanceMessage.size() <= 300
+        && data.childDirected is bool
+        && data.underAgeOfConsent is bool
+        && isValidId(data.updatedBy)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserCreditLedger(data, userId) {
+      return data.keys().hasAll([
+          'ownerId', 'dateKey', 'dailyFreeRemaining', 'bonusCredits',
+          'rewardsClaimedToday', 'totalCreditsEarned', 'totalCreditsSpent',
+          'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId', 'dateKey', 'dailyFreeRemaining', 'bonusCredits',
+          'rewardsClaimedToday', 'totalCreditsEarned', 'totalCreditsSpent',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.ownerId == userId
+        && data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.dailyFreeRemaining is int && data.dailyFreeRemaining >= 0 && data.dailyFreeRemaining <= 100
+        && data.bonusCredits is int && data.bonusCredits >= 0 && data.bonusCredits <= 1000
+        && data.rewardsClaimedToday is int && data.rewardsClaimedToday >= 0 && data.rewardsClaimedToday <= 30
+        && data.totalCreditsEarned is int && data.totalCreditsEarned >= 0 && data.totalCreditsEarned <= 100000
+        && data.totalCreditsSpent is int && data.totalCreditsSpent >= 0 && data.totalCreditsSpent <= 100000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAdTelemetryEvent(data) {
+      return data.keys().hasAll(['ownerId', 'eventType', 'placement', 'dateKey', 'createdAt'])
+        && data.keys().hasOnly(['ownerId', 'eventType', 'placement', 'dateKey', 'createdAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == request.auth.uid
+        && data.eventType in ['banner_impression', 'interstitial_impression', 'rewarded_completed', 'app_open_impression', 'active_ping']
+        && data.placement is string && data.placement.size() >= 1 && data.placement.size() <= 64
+        && data.dateKey is string && data.dateKey.size() == 10 && data.dateKey.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$')
+        && data.createdAt is timestamp;
+    }
+
     // --- Collection Rules ---
 
     // 1. User Profile (Owner-only, no blanket reads, no list)
@@ -320,6 +400,68 @@ service cloud.firestore {
           && userExists(userId);
         allow delete: if isOwner(userId) && isValidId(jobId) && userExists(userId);
       }
+
+      // 8. Owner-Scoped Monetization Credit Ledger (bounded non-negative balances)
+      match /monetization/{docId} {
+        allow get: if (isOwner(userId) || isAdmin()) && isValidId(docId) && userExists(userId);
+        allow list: if isOwner(userId) && resource.data.ownerId == request.auth.uid && userExists(userId);
+        allow create: if isOwner(userId)
+          && isValidId(docId)
+          && isValidUserCreditLedger(incoming(), userId)
+          && incoming().bonusCredits == 0
+          && incoming().rewardsClaimedToday == 0
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && userExists(userId);
+        allow update: if (
+          isAdmin()
+          || (
+            isOwner(userId)
+            && isValidId(docId)
+            && isValidUserCreditLedger(incoming(), userId)
+            && incoming().ownerId == existing().ownerId
+            && incoming().createdAt == existing().createdAt
+            && incoming().updatedAt == request.time
+            && incoming().bonusCredits - existing().bonusCredits <= 25
+            && incoming().rewardsClaimedToday >= existing().rewardsClaimedToday
+            && incoming().rewardsClaimedToday - existing().rewardsClaimedToday <= 1
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'dateKey', 'dailyFreeRemaining', 'bonusCredits', 'rewardsClaimedToday',
+              'totalCreditsEarned', 'totalCreditsSpent', 'updatedAt'
+            ])
+            && userExists(userId)
+          )
+        );
+        allow delete: if false;
+      }
+    }
+
+    // 9. Global Remote Ad Config (signed-in get allowed for feature flags; admin-only write)
+    match /appConfig/{configId} {
+      allow get: if isSignedIn() && isValidId(configId);
+      allow list: if false;
+      allow create, update: if isAdmin()
+        && isValidId(configId)
+        && isValidRemoteAdConfig(incoming())
+        && incoming().updatedBy == request.auth.uid
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 10. Verified Ad Telemetry Events (append-only by verified user; read/list strictly admin-only)
+    match /adMetrics/{eventId} {
+      allow get, list: if isAdmin();
+      allow create: if isVerifiedUser()
+        && isValidId(eventId)
+        && isValidAdTelemetryEvent(incoming())
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // 11. Admin Directory (admin-readable only; managed in console/backend)
+    match /admins/{adminUid} {
+      allow get: if isVerifiedUser() && (request.auth.uid == adminUid || isAdmin()) && isValidId(adminUid);
+      allow list, create, update, delete: if false;
     }
   }
 }

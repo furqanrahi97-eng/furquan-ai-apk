@@ -9,7 +9,8 @@ export type NavTab =
   | 'device'
   | 'studio'
   | 'memory'
-  | 'releases';
+  | 'releases'
+  | 'admin';
 
 export type SafetyMode = 'autonomous' | 'safe';
 
@@ -398,4 +399,88 @@ export interface ImageGenRecord {
   downloadUrl: string;
   createdAt: number;
 }
+
+export interface RemoteAdConfig {
+  enabled: boolean;
+  testMode: boolean;
+  bannerHomeEnabled: boolean;
+  bannerChatEnabled: boolean;
+  interstitialImageEnabled: boolean;
+  interstitialVideoEnabled: boolean;
+  appOpenEnabled: boolean;
+  rewardedEnabled: boolean;
+  dailyFreeCredits: number;
+  rewardedAdCredits: number;
+  dailyRewardLimit: number;
+  interstitialCooldownSec: number;
+  maxInterstitialsPerDay: number;
+  maintenanceMode: boolean;
+  maintenanceMessage: string;
+  childDirected: boolean;
+  underAgeOfConsent: boolean;
+  maxAdContentRating: 'General' | 'ParentalGuidance' | 'Teen' | 'MatureAudience';
+  updatedAt: number;
+  updatedBy: string;
+}
+
+export interface AdUnitConfig {
+  usingTestUnits: boolean;
+  productionConfigured: boolean;
+  appIdConfigured: boolean;
+  banner: string;
+  interstitial: string;
+  rewarded: string;
+  appOpen: string;
+}
+
+export interface CreditStatus {
+  dateKey: string;
+  dailyFreeRemaining: number;
+  dailyFreeLimit: number;
+  bonusCredits: number;
+  totalAvailable: number;
+  rewardsClaimedToday: number;
+  dailyRewardLimit: number;
+  remainingRewardsToday: number;
+  rewardedAdCredits: number;
+  interstitialsToday: number;
+  maxInterstitialsPerDay: number;
+  totalCreditsEarned: number;
+  totalCreditsSpent: number;
+}
+
+export interface MonetizationAnalytics {
+  summary: {
+    totalUsers: number;
+    dailyActiveUsers: number;
+    totalImpressions: number;
+    bannerImpressions: number;
+    interstitialImpressions: number;
+    appOpenImpressions: number;
+    rewardedCompletions: number;
+  };
+  usageStats: Record<string, number>;
+  dailyBreakdown: Array<{
+    dateKey: string;
+    dau: number;
+    bannerImpressions: number;
+    interstitialImpressions: number;
+    appOpenImpressions: number;
+    rewardedCompletions: number;
+  }>;
+  admobReporting: {
+    connected: boolean;
+    publisherId: string | null;
+    estimatedEarnings: number | null;
+    monthlyEarnings: number | null;
+    currencyCode: string;
+    admobImpressions: number | null;
+    admobClicks: number | null;
+    formatBreakdown: Array<{ format: string; impressions: number; earnings: number }>;
+    message: string;
+  };
+  config: RemoteAdConfig;
+  adUnits: AdUnitConfig;
+}
+
 

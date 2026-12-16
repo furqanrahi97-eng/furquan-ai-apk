@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   ChevronDown,
   ChevronUp,
+  Coins,
   Database,
   Download,
   Film,
@@ -21,6 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiClient } from '../../services/apiClient';
+import { admobService } from '../../services/admobService';
 import { useOSStore } from '../../store/useOSStore';
 import type {
   CustomVideoLabOverview,
@@ -58,7 +60,19 @@ function loadSavedOverrides(): { ltx: string; wan: string } {
 }
 
 export const AiVideoGenerator: React.FC<AiVideoGeneratorProps> = ({ onSendToTimeline }) => {
-  const { videoJobs, saveVideoJob, deleteVideoJob, addLog, setSubAgent, addWorkspaceFiles } = useOSStore();
+  const {
+    videoJobs,
+    saveVideoJob,
+    deleteVideoJob,
+    addLog,
+    setSubAgent,
+    addWorkspaceFiles,
+    consumeFeatureCredit,
+    creditStatus,
+    setCreditsModalOpen,
+    monetizationConfig,
+    adUnits,
+  } = useOSStore();
 
   const [savedOverrides, setSavedOverrides] = useState<{ ltx: string; wan: string }>(() => loadSavedOverrides());
   const [spaceInput, setSpaceInput] = useState('');
@@ -186,6 +200,7 @@ export const AiVideoGenerator: React.FC<AiVideoGeneratorProps> = ({ onSendToTime
       return;
     }
 
+    admobService.setAiBusy(true);
     const startTime = activeJob.created_at || Date.now();
     const timer = window.setInterval(() => {
       setElapsedSec(Math.max(0, Math.floor((Date.now() - startTime) / 1000)));
@@ -221,6 +236,7 @@ export const AiVideoGenerator: React.FC<AiVideoGeneratorProps> = ({ onSendToTime
                 modifiedAt: Date.now(),
               },
             ]);
+            void admobService.maybeShowPostTaskInterstitial('video', monetizationConfig, adUnits);
           } else if (updated.status === 'failed') {
             setSubAgent('content_creator', 'error', updated.error_message || 'Generation failed');
             addLog('error', 'AI_VIDEO', updated.error_message || 'Video generation failed.');
@@ -232,10 +248,11 @@ export const AiVideoGenerator: React.FC<AiVideoGeneratorProps> = ({ onSendToTime
     }, 2000);
 
     return () => {
+      admobService.setAiBusy(false);
       window.clearInterval(timer);
       window.clearInterval(poller);
     };
-  }, [activeJob, saveVideoJob, addLog, setSubAgent, addWorkspaceFiles]);
+  }, [activeJob, saveVideoJob, addLog, setSubAgent, addWorkspaceFiles, monetizationConfig, adUnits]);
 
   const handleSelectImage = (file: File | null) => {
     if (!file) return;
@@ -277,6 +294,12 @@ export const AiVideoGenerator: React.FC<AiVideoGeneratorProps> = ({ onSendToTime
     if (!prompt.trim() || submitting) return;
     if (mode === 'i2v' && !refImageFile) {
       setSubmitError('Please upload a reference image for Image-to-Video mode.');
+      return;
+    }
+
+    const hasCredit = await consumeFeatureCredit('video_gen', 2);
+    if (!hasCredit) {
+      setSubmitError('Daily free credits used up (Video costs 2 credits). Watch a Rewarded Ad in Credits to continue.');
       return;
     }
 
@@ -441,6 +464,14 @@ export const AiVideoGenerator: React.FC<AiVideoGeneratorProps> = ({ onSendToTime
                 <h2 className="text-sm font-semibold text-[#F8FAFC]">1. Free Public AI Video Model</h2>
               </div>
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCreditsModalOpen(true)}
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#00F0FF]/10 border border-[#00F0FF]/35 text-[11px] font-semibold text-[#00F0FF] hover:bg-[#00F0FF]/20 whitespace-nowrap cursor-pointer"
+                >
+                  <Coins className="w-3 h-3" />
+                  <span>{creditStatus.totalAvailable} · +Earn</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => setShowSpaceOverride((v) => !v)}

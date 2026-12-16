@@ -87,13 +87,14 @@ jobs:
         env:
           APP_VERSION: ${{ steps.version.outputs.app_version }}
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          ADMOB_ANDROID_APP_ID: ${{ secrets.ADMOB_ANDROID_APP_ID }}
         run: |
           if [ ! -d "android" ]; then
             npx cap add android
           fi
           npx cap sync android
 
-          # Copy native Kotlin Capacitor plugin (FurquanControlPlugin, Accessibility & Notification services)
+          # Copy native Kotlin Capacitor plugin and inject AdMob APPLICATION_ID
           node scripts/wire-android-native.mjs
 
           # Set versionCode and versionName cleanly in android/app/build.gradle
@@ -126,13 +127,36 @@ jobs:
             yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Build Debug APK with Gradle
+      - name: Build Debug & Optional Signed Release APK with Gradle
+        id: gradle_build
         working-directory: android
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x ./gradlew
           ./gradlew assembleDebug --stacktrace --no-daemon
 
-      - name: Verify app-debug.apk and generate checksum
+          HAS_RELEASE="false"
+          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
+            KEYSTORE_FILE="${RUNNER_TEMP}/furquan-release.jks"
+            echo "$KEYSTORE_B64" | base64 -d > "$KEYSTORE_FILE"
+            ./gradlew assembleRelease \
+              -Pandroid.injected.signing.store.file="$KEYSTORE_FILE" \
+              -Pandroid.injected.signing.store.password="$KEYSTORE_PASS" \
+              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$KEY_PASS" \
+              --stacktrace --no-daemon
+            rm -f "$KEYSTORE_FILE"
+            HAS_RELEASE="true"
+          else
+            echo "Signing secrets not configured; skipping app-release.apk and publishing app-debug.apk."
+          fi
+          echo "has_release=${HAS_RELEASE}" >> "$GITHUB_OUTPUT"
+
+      - name: Verify APK outputs and generate checksums
         id: verify_apk
         run: |
           DEBUG_APK="android/app/build/outputs/apk/debug/app-debug.apk"
@@ -144,17 +168,22 @@ jobs:
           OUT_DIR="${RUNNER_TEMP}/release-assets"
           mkdir -p "$OUT_DIR"
           cp "$DEBUG_APK" "${OUT_DIR}/app-debug.apk"
-          (cd "$OUT_DIR" && sha256sum app-debug.apk > SHA256SUMS.txt)
 
+          RELEASE_APK="android/app/build/outputs/apk/release/app-release.apk"
+          if [ "${{ steps.gradle_build.outputs.has_release }}" = "true" ] && [ -f "$RELEASE_APK" ] && [ -s "$RELEASE_APK" ]; then
+            cp "$RELEASE_APK" "${OUT_DIR}/app-release.apk"
+          fi
+
+          (cd "$OUT_DIR" && sha256sum *.apk > SHA256SUMS.txt)
           ls -lh "$OUT_DIR"
           cat "${OUT_DIR}/SHA256SUMS.txt"
           echo "out_dir=${OUT_DIR}" >> "$GITHUB_OUTPUT"
 
-      - name: Upload app-debug.apk workflow artifact
+      - name: Upload APK workflow artifacts
         uses: actions/upload-artifact@v4
         with:
           name: furquan-ai-${{ steps.version.outputs.release_tag }}-apk
-          path: ${{ steps.verify_apk.outputs.out_dir }}/app-debug.apk
+          path: ${{ steps.verify_apk.outputs.out_dir }}/*.apk
           if-no-files-found: error
 
       - name: Create or update GitHub Release
@@ -179,25 +208,30 @@ jobs:
           **Minimum Android:** Android 8.0 (API 26) · **Target:** Android 16+
 
           ## Download & Install
-          1. Scroll to **Assets** below and download **\`app-debug.apk\`** on your Android device.
-          2. Tap \`app-debug.apk\` and allow **Install unknown apps** when prompted.
+          1. Scroll to **Assets** below and download \`app-release.apk\` (if signed) or \`app-debug.apk\` on your Android device.
+          2. Tap the downloaded APK and allow **Install unknown apps** when prompted.
           3. Open **FURQUAN AI**.
 
-          ### SHA-256 Checksum
+          ### SHA-256 Checksums
           \`\`\`
           $(cat "${OUT_DIR}/SHA256SUMS.txt")
           \`\`\`
           EOF
 
+          ASSETS=("${OUT_DIR}/app-debug.apk" "${OUT_DIR}/SHA256SUMS.txt")
+          if [ -f "${OUT_DIR}/app-release.apk" ]; then
+            ASSETS=("${OUT_DIR}/app-release.apk" "${OUT_DIR}/app-debug.apk" "${OUT_DIR}/SHA256SUMS.txt")
+          fi
+
           if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "${OUT_DIR}/app-debug.apk" "${OUT_DIR}/SHA256SUMS.txt" --clobber
+            gh release upload "$RELEASE_TAG" "${ASSETS[@]}" --clobber
             gh release edit "$RELEASE_TAG" \
               --title "$RELEASE_TITLE" \
               --notes-file "$NOTES_FILE" \
               --draft=false \
               --latest
           else
-            gh release create "$RELEASE_TAG" "${OUT_DIR}/app-debug.apk" "${OUT_DIR}/SHA256SUMS.txt" \
+            gh release create "$RELEASE_TAG" "${ASSETS[@]}" \
               --title "$RELEASE_TITLE" \
               --notes-file "$NOTES_FILE" \
               --target "${GITHUB_SHA}" \
@@ -217,7 +251,8 @@ jobs:
             echo "- **Tag:** \`${{ steps.version.outputs.release_tag }}\`"
             echo "- **Title:** ${{ steps.version.outputs.release_title }}"
             echo "- **Package ID:** \`com.furquan.ai\`"
-            echo "- **APK Asset:** \`app-debug.apk\`"
+            echo "- **Signed Release APK:** ${{ steps.gradle_build.outputs.has_release }}"
+            echo "- **Debug APK Asset:** \`app-debug.apk\`"
             if [ "${{ steps.publish_release.outcome }}" = "success" ]; then
               echo "- **GitHub Release:** ${{ steps.publish_release.outputs.release_url }}"
             else

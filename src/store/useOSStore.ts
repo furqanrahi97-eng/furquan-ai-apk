@@ -1,12 +1,14 @@
 import { create } from 'zustand';
 import type {
   ActionProposal,
+  AdUnitConfig,
   AssistantMood,
   AuditLogEntry,
   AvatarConfig,
   ChatMessage,
   ContentProject,
   ConversationThread,
+  CreditStatus,
   DeviceContact,
   DevFile,
   DevProject,
@@ -17,6 +19,7 @@ import type {
   PersonaId,
   PhoneNotification,
   ProviderProfile,
+  RemoteAdConfig,
   RemoteFileItem,
   SafetyMode,
   ScheduledRoutine,
@@ -30,6 +33,8 @@ import type {
   VideoJobItem,
   WorkspaceFileItem,
 } from '../types/os';
+import { apiClient } from '../services/apiClient';
+import { admobService } from '../services/admobService';
 import { vaultDb, listStoredSecretsMeta } from '../services/vaultDb';
 import { bridgeClient } from '../services/bridgeClient';
 import { DEFAULT_STARTUP_PHOTO } from '../services/imageUtils';
@@ -48,9 +53,61 @@ import {
   syncConversationHeaderToCloud,
   syncMemoryToCloud,
   syncMessageToCloud,
+  syncRemoteConfigToFirestore,
+  syncCreditsSnapshotToFirestore,
+  pullRemoteConfigFromFirestore,
   syncVideoJobToCloud,
   updateContentStatusInCloud,
 } from '../services/cloudSync';
+
+const DEFAULT_MONETIZATION_CONFIG: RemoteAdConfig = {
+  enabled: true,
+  testMode: true,
+  bannerHomeEnabled: true,
+  bannerChatEnabled: true,
+  interstitialImageEnabled: true,
+  interstitialVideoEnabled: true,
+  appOpenEnabled: true,
+  rewardedEnabled: true,
+  dailyFreeCredits: 15,
+  rewardedAdCredits: 5,
+  dailyRewardLimit: 6,
+  interstitialCooldownSec: 120,
+  maxInterstitialsPerDay: 8,
+  maintenanceMode: false,
+  maintenanceMessage: 'FURQUAN AI is undergoing scheduled maintenance. Please check back shortly.',
+  childDirected: false,
+  underAgeOfConsent: false,
+  maxAdContentRating: 'Teen',
+  updatedAt: Date.now(),
+  updatedBy: 'system',
+};
+
+const DEFAULT_AD_UNITS: AdUnitConfig = {
+  usingTestUnits: true,
+  productionConfigured: false,
+  appIdConfigured: false,
+  banner: 'ca-app-pub-3940256099942544/6300978111',
+  interstitial: 'ca-app-pub-3940256099942544/1033173712',
+  rewarded: 'ca-app-pub-3940256099942544/5224354917',
+  appOpen: 'ca-app-pub-3940256099942544/9257395921',
+};
+
+const DEFAULT_CREDITS: CreditStatus = {
+  dateKey: new Date().toISOString().slice(0, 10),
+  dailyFreeRemaining: 15,
+  dailyFreeLimit: 15,
+  bonusCredits: 0,
+  totalAvailable: 15,
+  rewardsClaimedToday: 0,
+  dailyRewardLimit: 6,
+  remainingRewardsToday: 6,
+  rewardedAdCredits: 5,
+  interstitialsToday: 0,
+  maxInterstitialsPerDay: 8,
+  totalCreditsEarned: 15,
+  totalCreditsSpent: 0,
+};
 
 export interface CloudUser {
   uid: string;
@@ -700,6 +757,17 @@ interface OSStore {
   usageRecords: UsageRecord[];
   providers: ProviderProfile[];
 
+  // AdMob Monetization, Daily Free Credits & Admin
+  monetizationConfig: RemoteAdConfig;
+  adUnits: AdUnitConfig;
+  creditStatus: CreditStatus;
+  admobReportingConfigured: boolean;
+  ssvStrictMode: boolean;
+  isAdmin: boolean;
+  creditsModalOpen: boolean;
+  rewardLoading: boolean;
+  monetizationError: string | null;
+
   // Actions
   hydrateFromVault: () => Promise<void>;
   setCloudAuthState: (user: CloudUser | null, ready: boolean) => void;
@@ -809,6 +877,17 @@ interface OSStore {
   queueCommand: (cmd: string) => void;
   clearQueuedCommand: () => void;
   clearLocalVault: () => Promise<void>;
+
+  // Monetization & Admin Actions
+  setCreditsModalOpen: (open: boolean) => void;
+  refreshMonetization: () => Promise<void>;
+  consumeFeatureCredit: (feature: string, amount?: number) => Promise<boolean>;
+  watchRewardedAd: (placement?: string) => Promise<{
+    grantedCredits: number;
+    totalAvailable: number;
+    remainingRewardsToday: number;
+  }>;
+  updateMonetizationConfig: (patch: Partial<RemoteAdConfig>) => Promise<void>;
 }
 
 const initialThread = makeDefaultConversation();
@@ -947,6 +1026,16 @@ export const useOSStore = create<OSStore>((set, get) => ({
   usageRecords: [],
   providers: INITIAL_PROVIDERS,
 
+  monetizationConfig: DEFAULT_MONETIZATION_CONFIG,
+  adUnits: DEFAULT_AD_UNITS,
+  creditStatus: DEFAULT_CREDITS,
+  admobReportingConfigured: false,
+  ssvStrictMode: false,
+  isAdmin: false,
+  creditsModalOpen: false,
+  rewardLoading: false,
+  monetizationError: null,
+
   hydrateFromVault: async () => {
     try {
       const [
@@ -1033,6 +1122,10 @@ export const useOSStore = create<OSStore>((set, get) => ({
     if (user && user.emailVerified && user.uid !== prevUid) {
       get().addLog('success', 'FIREBASE', `Signed in as ${user.email || user.displayName}. Starting cloud sync...`);
       void get().syncCloudNow();
+      void get().refreshMonetization();
+    } else if (!user && ready) {
+      set({ isAdmin: false });
+      void get().refreshMonetization();
     }
   },
 
@@ -1063,8 +1156,9 @@ export const useOSStore = create<OSStore>((set, get) => ({
   signOutGoogle: async () => {
     try {
       await signOutGoogleAccount();
-      set({ cloudUser: null, cloudLastSynced: null, cloudError: null });
+      set({ cloudUser: null, cloudLastSynced: null, cloudError: null, isAdmin: false });
       get().addLog('info', 'FIREBASE', 'Signed out of Google Cloud Sync. Local IndexedDB vault remains active.');
+      void get().refreshMonetization();
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Sign-out failed.';
       set({ cloudError: msg });
@@ -1910,5 +2004,132 @@ export const useOSStore = create<OSStore>((set, get) => ({
       swarmHistory: [],
     });
     get().addLog('warn', 'VAULT', 'Cleared local conversations, memories, usage history, and content projects.');
+  },
+
+  setCreditsModalOpen: (creditsModalOpen) =>
+    set({ creditsModalOpen, monetizationError: null }),
+
+  refreshMonetization: async () => {
+    try {
+      const [cfgRes, creditsRes, adminRes, fsCfg] = await Promise.all([
+        apiClient.getMonetizationConfig().catch(() => null),
+        apiClient.getCreditStatus().catch(() => null),
+        apiClient.checkAdminStatus().catch(() => ({
+          authenticated: false,
+          email: null,
+          emailVerified: false,
+          isAdmin: false,
+        })),
+        pullRemoteConfigFromFirestore().catch(() => null),
+      ]);
+
+      const mergedConfig: RemoteAdConfig = {
+        ...get().monetizationConfig,
+        ...(cfgRes?.config ?? {}),
+        ...(fsCfg && (fsCfg.updatedAt ?? 0) > (cfgRes?.config.updatedAt ?? 0) ? fsCfg : {}),
+      };
+
+      const nextCredits = creditsRes ?? get().creditStatus;
+      set({
+        monetizationConfig: mergedConfig,
+        adUnits: cfgRes?.adUnits ?? get().adUnits,
+        creditStatus: nextCredits,
+        admobReportingConfigured: Boolean(cfgRes?.admobReportingConfigured),
+        ssvStrictMode: Boolean(cfgRes?.ssvStrictMode),
+        isAdmin: Boolean(adminRes.isAdmin),
+      });
+
+      const cu = get().cloudUser;
+      if (cu?.emailVerified && creditsRes) {
+        void syncCreditsSnapshotToFirestore(cu.uid, creditsRes).catch(() => {});
+      }
+    } catch {
+      // Keep safe defaults if server is unreachable
+    }
+  },
+
+  consumeFeatureCredit: async (feature, amount = 1) => {
+    try {
+      const res = await apiClient.consumeCredits(amount, feature);
+      set((s) => ({
+        monetizationError: null,
+        creditStatus: {
+          ...s.creditStatus,
+          dailyFreeRemaining: res.dailyFreeRemaining,
+          bonusCredits: res.bonusCredits,
+          totalAvailable: res.totalAvailable,
+          totalCreditsSpent: s.creditStatus.totalCreditsSpent + res.consumed,
+        },
+      }));
+      const cu = get().cloudUser;
+      if (cu?.emailVerified) {
+        void syncCreditsSnapshotToFirestore(cu.uid, get().creditStatus).catch(() => {});
+      }
+      return true;
+    } catch (err) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Daily free credits exhausted. Watch a voluntary Rewarded Ad to earn more credits.';
+      set({ monetizationError: msg, creditsModalOpen: true });
+      get().addLog('warn', 'CREDITS', msg);
+      return false;
+    }
+  },
+
+  watchRewardedAd: async (placement = 'credits_hub') => {
+    set({ rewardLoading: true, monetizationError: null });
+    try {
+      const { monetizationConfig, adUnits } = get();
+      const result = await admobService.watchRewardedAdForCredits(
+        placement,
+        monetizationConfig,
+        adUnits
+      );
+      const refreshed = await apiClient.getCreditStatus().catch(() => null);
+      set((s) => ({
+        rewardLoading: false,
+        creditStatus: refreshed ?? {
+          ...s.creditStatus,
+          bonusCredits: s.creditStatus.bonusCredits + result.grantedCredits,
+          totalAvailable: result.totalAvailable,
+          rewardsClaimedToday: s.creditStatus.rewardsClaimedToday + 1,
+          remainingRewardsToday: result.remainingRewardsToday,
+          totalCreditsEarned: s.creditStatus.totalCreditsEarned + result.grantedCredits,
+        },
+      }));
+      get().addLog(
+        'success',
+        'ADMOB-REWARD',
+        `Verified Rewarded Ad completion (+${result.grantedCredits} bonus credits).`
+      );
+      const cu = get().cloudUser;
+      if (cu?.emailVerified) {
+        void syncCreditsSnapshotToFirestore(cu.uid, get().creditStatus).catch(() => {});
+      }
+      return {
+        grantedCredits: result.grantedCredits,
+        totalAvailable: result.totalAvailable,
+        remainingRewardsToday: result.remainingRewardsToday,
+      };
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Rewarded ad did not complete.';
+      set({ rewardLoading: false, monetizationError: msg });
+      get().addLog('warn', 'ADMOB-REWARD', msg);
+      throw err;
+    }
+  },
+
+  updateMonetizationConfig: async (patch) => {
+    const res = await apiClient.updateAdminConfig(patch);
+    set({
+      monetizationConfig: res.config,
+      adUnits: res.adUnits,
+    });
+    const cu = get().cloudUser;
+    if (cu?.emailVerified) {
+      await syncRemoteConfigToFirestore(res.config).catch(() => {});
+    }
+    get().addLog('success', 'ADMIN-CONFIG', 'Updated AdMob Remote Configuration.');
   },
 }));

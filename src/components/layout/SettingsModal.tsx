@@ -20,6 +20,7 @@ import {
 import { useOSStore } from '../../store/useOSStore';
 import { optimizePortraitFile } from '../../services/imageUtils';
 import { apiClient, getSavedApiBaseUrl, setSavedApiBaseUrl } from '../../services/apiClient';
+import { admobService } from '../../services/admobService';
 import { vaultDb } from '../../services/vaultDb';
 import type { PersonaId } from '../../types/os';
 import { UpdateManager } from './UpdateManager';
@@ -76,6 +77,7 @@ export const SettingsModal: React.FC = () => {
   const [testingApi, setTestingApi] = useState(false);
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [confirmClear, setConfirmClear] = useState(false);
+  const [adPrivacyStatus, setAdPrivacyStatus] = useState('');
 
   useEffect(() => {
     if (!settingsOpen || typeof window === 'undefined' || !('speechSynthesis' in window)) return;
@@ -643,6 +645,32 @@ export const SettingsModal: React.FC = () => {
                     <Download className="w-3.5 h-3.5" />
                     <span>Export Full Vault JSON</span>
                   </button>
+                </div>
+              </div>
+
+              <div className="p-4 rounded-xl bg-[#05050A]/80 border border-white/[0.08] space-y-2">
+                <div className="flex items-center gap-2 text-xs font-semibold text-[#F8FAFC]">
+                  <Shield className="w-4 h-4 text-[#00FF88]" />
+                  <span>AdMob Privacy &amp; Consent (UMP / GDPR)</span>
+                </div>
+                <p className="text-xs text-[#94A3B8] leading-relaxed">
+                  FURQUAN AI is 100% free and ad-supported via Google AdMob. Manage your personalized or non-personalized ad consent preferences anytime.
+                </p>
+                <div className="pt-1 flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const res = await admobService.openPrivacyOptions();
+                      setAdPrivacyStatus(res.message);
+                    }}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#00FF88]/12 border border-[#00FF88]/35 text-[#00FF88] text-xs font-semibold cursor-pointer"
+                  >
+                    <Shield className="w-3.5 h-3.5" />
+                    <span>Manage Ad Privacy Preferences</span>
+                  </button>
+                  {adPrivacyStatus && (
+                    <span className="text-[11px] text-[#CBD5E1]">{adPrivacyStatus}</span>
+                  )}
                 </div>
               </div>
 

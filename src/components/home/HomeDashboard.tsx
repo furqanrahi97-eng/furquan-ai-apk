@@ -25,6 +25,8 @@ import { speakWithLipSync } from '../../services/ttsHelper';
 import { playConfirmChime, playWakeChime } from '../../services/soundFx';
 import { FemaleAvatar3D } from '../assistant/FemaleAvatar3D';
 import { VoiceOrbCanvas } from '../command/VoiceOrbCanvas';
+import { AdBannerSlot } from '../monetization/AdBannerSlot';
+import { admobService } from '../../services/admobService';
 import type { AvatarConfig } from '../../types/os';
 
 interface SpeechRecognitionEventLike {
@@ -264,6 +266,7 @@ export const HomeDashboard: React.FC = () => {
 
     // 2. Otherwise stream/respond cleanly via built-in AI & log into active Chat
     setIsSending(true);
+    admobService.setAiBusy(true);
     addMessage({
       id: `u_${Date.now()}`,
       role: 'user',
@@ -314,6 +317,7 @@ export const HomeDashboard: React.FC = () => {
       addLog('error', 'HOME', msg);
     } finally {
       setIsSending(false);
+      admobService.setAiBusy(false);
     }
   };
 
@@ -691,6 +695,9 @@ export const HomeDashboard: React.FC = () => {
             </div>
           </section>
         </div>
+
+        {/* Non-intrusive Home Banner Slot */}
+        <AdBannerSlot placement="home" />
       </div>
     </div>
   );

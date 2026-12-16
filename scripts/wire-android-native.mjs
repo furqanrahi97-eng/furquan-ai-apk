@@ -45,11 +45,18 @@ export function wireAndroidNative(rootDir = process.cwd()) {
     }
   }
 
-  // 3. Patch AndroidManifest.xml with runtime permissions, queries & opt-in services
+  // 3. Patch AndroidManifest.xml with runtime permissions, AdMob App ID, queries & opt-in services
+  const GOOGLE_TEST_ADMOB_APP_ID = 'ca-app-pub-3940256099942544~3347511713';
+  const rawAppId = (process.env.ADMOB_ANDROID_APP_ID || '').trim();
+  const admobAppId = /^ca-app-pub-\d+~\d+$/.test(rawAppId) ? rawAppId : GOOGLE_TEST_ADMOB_APP_ID;
+
   const manifestPath = path.join(destMain, 'AndroidManifest.xml');
   if (fs.existsSync(manifestPath)) {
     let manifest = fs.readFileSync(manifestPath, 'utf8');
     const permissionsToAdd = [
+      '<uses-permission android:name="android.permission.INTERNET" />',
+      '<uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />',
+      '<uses-permission android:name="com.google.android.gms.permission.AD_ID" />',
       '<uses-permission android:name="android.permission.RECORD_AUDIO" />',
       '<uses-permission android:name="android.permission.CAMERA" />',
       '<uses-permission android:name="android.permission.POST_NOTIFICATIONS" />',
@@ -71,6 +78,16 @@ export function wireAndroidNative(rootDir = process.cwd()) {
         '<application',
         `    <queries>\n        <package android:name="com.google.android.youtube" />\n        <package android:name="com.whatsapp" />\n        <package android:name="com.android.chrome" />\n        <package android:name="com.google.android.apps.photos" />\n        <package android:name="com.google.android.gm" />\n        <package android:name="com.google.android.apps.maps" />\n    </queries>\n\n    <application`
       );
+    }
+
+    const admobMetaTag = `<meta-data\n            android:name="com.google.android.gms.ads.APPLICATION_ID"\n            android:value="${admobAppId}" />`;
+    if (manifest.includes('com.google.android.gms.ads.APPLICATION_ID')) {
+      manifest = manifest.replace(
+        /<meta-data\s+android:name="com\.google\.android\.gms\.ads\.APPLICATION_ID"\s+android:value="[^"]*"\s*\/>/m,
+        admobMetaTag
+      );
+    } else {
+      manifest = manifest.replace('</application>', `        ${admobMetaTag}\n    </application>`);
     }
 
     if (!manifest.includes('FurquanAccessibilityService')) {

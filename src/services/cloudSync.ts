@@ -19,8 +19,10 @@ import type {
   ChatMessage,
   ContentProject,
   ConversationThread,
+  CreditStatus,
   MemoryItem,
   PersonaId,
+  RemoteAdConfig,
   VideoJobItem,
 } from '../types/os';
 
@@ -537,3 +539,115 @@ export async function pullCloudVault(uid: string): Promise<{
 
   return { memories, conversations, contentProjects, auditLogs, videoJobs };
 }
+
+export async function syncRemoteConfigToFirestore(config: RemoteAdConfig): Promise<void> {
+  const path = 'appConfig/monetization';
+  try {
+    await setDoc(doc(db, 'appConfig', 'monetization'), {
+      enabled: config.enabled,
+      testMode: config.testMode,
+      bannerHomeEnabled: config.bannerHomeEnabled,
+      bannerChatEnabled: config.bannerChatEnabled,
+      interstitialImageEnabled: config.interstitialImageEnabled,
+      interstitialVideoEnabled: config.interstitialVideoEnabled,
+      appOpenEnabled: config.appOpenEnabled,
+      rewardedEnabled: config.rewardedEnabled,
+      dailyFreeCredits: config.dailyFreeCredits,
+      rewardedAdCredits: config.rewardedAdCredits,
+      dailyRewardLimit: config.dailyRewardLimit,
+      interstitialCooldownSec: config.interstitialCooldownSec,
+      maxInterstitialsPerDay: config.maxInterstitialsPerDay,
+      maintenanceMode: config.maintenanceMode,
+      maintenanceMessage: clampStr(config.maintenanceMessage, 300, 'Scheduled maintenance'),
+      childDirected: config.childDirected,
+      underAgeOfConsent: config.underAgeOfConsent,
+      maxAdContentRating: config.maxAdContentRating,
+      updatedBy: clampStr(config.updatedBy, 128, 'admin'),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function pullRemoteConfigFromFirestore(): Promise<Partial<RemoteAdConfig> | null> {
+  const path = 'appConfig/monetization';
+  try {
+    const snap = await getDoc(doc(db, 'appConfig', 'monetization'));
+    if (!snap.exists()) return null;
+    const d = snap.data();
+    return {
+      enabled: Boolean(d.enabled),
+      testMode: Boolean(d.testMode),
+      bannerHomeEnabled: Boolean(d.bannerHomeEnabled),
+      bannerChatEnabled: Boolean(d.bannerChatEnabled),
+      interstitialImageEnabled: Boolean(d.interstitialImageEnabled),
+      interstitialVideoEnabled: Boolean(d.interstitialVideoEnabled),
+      appOpenEnabled: Boolean(d.appOpenEnabled),
+      rewardedEnabled: Boolean(d.rewardedEnabled),
+      dailyFreeCredits: Number(d.dailyFreeCredits ?? 15),
+      rewardedAdCredits: Number(d.rewardedAdCredits ?? 5),
+      dailyRewardLimit: Number(d.dailyRewardLimit ?? 6),
+      interstitialCooldownSec: Number(d.interstitialCooldownSec ?? 120),
+      maxInterstitialsPerDay: Number(d.maxInterstitialsPerDay ?? 8),
+      maintenanceMode: Boolean(d.maintenanceMode),
+      maintenanceMessage: String(d.maintenanceMessage ?? ''),
+      childDirected: Boolean(d.childDirected),
+      underAgeOfConsent: Boolean(d.underAgeOfConsent),
+      maxAdContentRating: (d.maxAdContentRating ?? 'Teen') as RemoteAdConfig['maxAdContentRating'],
+      updatedBy: String(d.updatedBy ?? 'admin'),
+      updatedAt: toMillis(d.updatedAt),
+    };
+  } catch {
+    return null;
+  }
+}
+
+export async function syncCreditsSnapshotToFirestore(
+  uid: string,
+  credits: CreditStatus
+): Promise<void> {
+  const safeUid = sanitizeId(uid, 'usr');
+  const path = `users/${safeUid}/monetization/credits`;
+  try {
+    await setDoc(doc(db, 'users', safeUid, 'monetization', 'credits'), {
+      ownerId: safeUid,
+      dateKey: credits.dateKey,
+      dailyFreeRemaining: credits.dailyFreeRemaining,
+      bonusCredits: credits.bonusCredits,
+      rewardsClaimedToday: credits.rewardsClaimedToday,
+      totalCreditsEarned: credits.totalCreditsEarned,
+      totalCreditsSpent: credits.totalCreditsSpent,
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function recordAdTelemetryToFirestore(
+  uid: string,
+  eventType:
+    | 'banner_impression'
+    | 'interstitial_impression'
+    | 'app_open_impression'
+    | 'rewarded_completed'
+    | 'feature_usage',
+  placement: string
+): Promise<void> {
+  const safeUid = sanitizeId(uid, 'usr');
+  const eventId = sanitizeId(`evt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`, 'evt');
+  const path = `adMetrics/${eventId}`;
+  try {
+    await setDoc(doc(db, 'adMetrics', eventId), {
+      ownerId: safeUid,
+      eventType,
+      placement: clampStr(placement, 64, 'general') || 'general',
+      dateKey: new Date().toISOString().slice(0, 10),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+

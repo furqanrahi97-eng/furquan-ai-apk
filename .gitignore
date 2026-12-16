@@ -46,5 +46,6 @@ __pycache__/
 venv/
 video_storage_data/
 image_storage_data/
+monetization_data/
 DRAFT_firestore.rules
 
