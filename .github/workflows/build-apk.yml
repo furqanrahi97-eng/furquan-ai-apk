@@ -6,40 +6,41 @@ on:
       - main
       - master
     tags:
-      - "v*.*.*"
+      - "v*"
   workflow_dispatch:
     inputs:
       release_version:
-        description: "Optional version override (e.g. 2.5.0). Defaults to package.json version."
+        description: "Release version without leading v (defaults to 2.5.0 from package.json)"
         required: false
+        default: "2.5.0"
         type: string
 
 permissions:
   contents: write
 
 jobs:
-  build-and-release-android:
+  build-android-release:
     runs-on: ubuntu-latest
 
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js 22
+      - name: Setup Node.js 24 (Required by Capacitor 9 CLI)
         uses: actions/setup-node@v4
         with:
-          node-version: "22"
+          node-version: "24"
 
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm install --legacy-peer-deps --no-audit --no-fund
 
       - name: Run TypeScript type check
         run: npm run lint
 
-      - name: Build FURQUAN AI web bundle
+      - name: Build web bundle
         run: npm run build
 
-      - name: Resolve app versionName and versionCode
+      - name: Resolve Release Tag and Version
         id: version
         run: |
           PKG_VERSION=$(node -p "require('./package.json').version || '2.5.0'")
@@ -50,7 +51,7 @@ jobs:
           else
             APP_VERSION="${PKG_VERSION}"
           fi
-          APP_VERSION=$(echo "$APP_VERSION" | sed 's/[^0-9A-Za-z._-]//g')
+          APP_VERSION=$(echo "$APP_VERSION" | sed 's/^v//; s/[^0-9A-Za-z._-]//g')
 
           MAJOR=$(echo "$APP_VERSION" | cut -d. -f1 | tr -dc '0-9')
           MINOR=$(echo "$APP_VERSION" | cut -d. -f2 | tr -dc '0-9')
@@ -59,12 +60,16 @@ jobs:
           MINOR=${MINOR:-5}
           PATCH=${PATCH:-0}
           VERSION_CODE=$((MAJOR * 100000 + MINOR * 1000 + PATCH * 10 + GITHUB_RUN_NUMBER))
+          RELEASE_TAG="v${APP_VERSION}"
+          RELEASE_TITLE="FURQUAN AI v${APP_VERSION}"
           RELEASE_DATE=$(date -u +"%Y-%m-%d")
 
           echo "app_version=${APP_VERSION}" >> "$GITHUB_OUTPUT"
           echo "version_code=${VERSION_CODE}" >> "$GITHUB_OUTPUT"
+          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "release_title=${RELEASE_TITLE}" >> "$GITHUB_OUTPUT"
           echo "release_date=${RELEASE_DATE}" >> "$GITHUB_OUTPUT"
-          echo "Resolved versionName=${APP_VERSION}, versionCode=${VERSION_CODE}"
+          echo "Resolved Release: tag=${RELEASE_TAG}, title=${RELEASE_TITLE}, versionCode=${VERSION_CODE}"
 
       - name: Setup Temurin Java 21
         uses: actions/setup-java@v4
@@ -72,17 +77,13 @@ jobs:
           distribution: temurin
           java-version: "21"
 
-      - name: Verify Java environment
+      - name: Verify Node 24 and Java 21
         run: |
+          node -v
+          npx cap --version
           java -version
-          echo "JAVA_HOME=${JAVA_HOME:-}"
-          JAVA_MAJOR=$(java -version 2>&1 | awk -F '[".]' '/version/ {print ($2 == "1" ? $3 : $2)}')
-          if [ -z "${JAVA_MAJOR:-}" ] || [ "${JAVA_MAJOR}" -lt 21 ]; then
-            echo "::error::Java 21 or newer is required for Capacitor Android builds (detected ${JAVA_MAJOR:-none})."
-            exit 1
-          fi
 
-      - name: Generate and configure Capacitor Android project
+      - name: Generate and sync Capacitor Android project
         env:
           APP_VERSION: ${{ steps.version.outputs.app_version }}
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
@@ -97,7 +98,7 @@ jobs:
           if [ -f "$APP_GRADLE" ]; then
             sed -i -E "s/versionCode [0-9]+/versionCode ${VERSION_CODE}/g" "$APP_GRADLE"
             sed -i -E "s/versionName \"[^\"]+\"/versionName \"${APP_VERSION}\"/g" "$APP_GRADLE"
-            grep -E "versionCode|versionName" "$APP_GRADLE"
+            grep -E "applicationId|versionCode|versionName" "$APP_GRADLE"
           fi
 
           # Add microphone & camera permissions for Voice Orb & Screen Vision
@@ -108,7 +109,7 @@ jobs:
             fi
           fi
 
-          # Apply FURQUAN AI launcher icons to density-specific mipmap folders only (prevents aapt2 duplicate collisions)
+          # Apply FURQUAN AI launcher icons to density-specific mipmap folders only
           if [ -f "public/pwa-512x512.png" ]; then
             for density in mdpi hdpi xhdpi xxhdpi xxxhdpi; do
               dir="android/app/src/main/res/mipmap-${density}"
@@ -124,168 +125,84 @@ jobs:
 
       - name: Accept Android SDK licenses
         run: |
-          if [ -n "${ANDROID_HOME:-}" ] && [ -x "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" ]; then
-            yes | "${ANDROID_HOME}/cmdline-tools/latest/bin/sdkmanager" --licenses > /dev/null 2>&1 || true
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          SDKMANAGER="${SDK_ROOT}/cmdline-tools/latest/bin/sdkmanager"
+          if [ -x "$SDKMANAGER" ]; then
+            yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
           fi
 
-      - name: Detect optional Android release signing secrets
-        id: signing
-        env:
-          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          if [ -n "$KEYSTORE_B64" ] && [ -n "$KEYSTORE_PASS" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASS" ]; then
-            echo "$KEYSTORE_B64" | base64 --decode > "${RUNNER_TEMP}/release.keystore"
-            echo "signed=true" >> "$GITHUB_OUTPUT"
-            echo "Release signing keystore prepared in temporary runner storage."
-          else
-            echo "signed=false" >> "$GITHUB_OUTPUT"
-            echo "No release signing secrets detected — will build directly installable debug APK + unsigned AAB."
-          fi
-
-      - name: Build Android APK and AAB
+      - name: Build Debug APK with Gradle
         working-directory: android
-        env:
-          SIGNED: ${{ steps.signing.outputs.signed }}
-          KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           chmod +x ./gradlew
-          # Always build directly installable debug APK for immediate Android phone sideloading
-          ./gradlew :app:assembleDebug --stacktrace --no-daemon
+          ./gradlew assembleDebug --stacktrace --no-daemon
 
-          # Build release APK & Android App Bundle (AAB)
-          if [ "$SIGNED" = "true" ]; then
-            ./gradlew :app:assembleRelease :app:bundleRelease \
-              -Pandroid.injected.signing.store.file="${RUNNER_TEMP}/release.keystore" \
-              -Pandroid.injected.signing.store.password="${KEYSTORE_PASS}" \
-              -Pandroid.injected.signing.key.alias="${KEY_ALIAS}" \
-              -Pandroid.injected.signing.key.password="${KEY_PASS}" \
-              --stacktrace --no-daemon
-          else
-            ./gradlew :app:bundleRelease --stacktrace --no-daemon
-          fi
-
-      - name: Remove temporary signing keystore
-        if: always()
-        run: rm -f "${RUNNER_TEMP}/release.keystore"
-
-      - name: Verify APK and AAB artifacts and compute SHA-256 checksums
-        id: verify_assets
-        env:
-          APP_VERSION: ${{ steps.version.outputs.app_version }}
-          SIGNED: ${{ steps.signing.outputs.signed }}
+      - name: Verify app-debug.apk and generate checksum
+        id: verify_apk
         run: |
-          OUT_DIR="${RUNNER_TEMP}/release-assets"
-          mkdir -p "$OUT_DIR"
-
           DEBUG_APK="android/app/build/outputs/apk/debug/app-debug.apk"
           if [ ! -f "$DEBUG_APK" ] || [ ! -s "$DEBUG_APK" ]; then
-            echo "::error::Expected debug APK missing or empty at $DEBUG_APK"
+            echo "::error::Expected Debug APK is missing or empty at $DEBUG_APK"
             exit 1
           fi
-          DEBUG_NAME="furquan-ai-v${APP_VERSION}-debug.apk"
-          cp "$DEBUG_APK" "${OUT_DIR}/${DEBUG_NAME}"
-          echo "debug_apk_name=${DEBUG_NAME}" >> "$GITHUB_OUTPUT"
 
-          RELEASE_APK="android/app/build/outputs/apk/release/app-release.apk"
-          if [ "$SIGNED" = "true" ] && [ -f "$RELEASE_APK" ] && [ -s "$RELEASE_APK" ]; then
-            REL_APK_NAME="furquan-ai-v${APP_VERSION}-release.apk"
-            cp "$RELEASE_APK" "${OUT_DIR}/${REL_APK_NAME}"
-            echo "release_apk_name=${REL_APK_NAME}" >> "$GITHUB_OUTPUT"
-          fi
+          OUT_DIR="${RUNNER_TEMP}/release-assets"
+          mkdir -p "$OUT_DIR"
+          cp "$DEBUG_APK" "${OUT_DIR}/app-debug.apk"
+          (cd "$OUT_DIR" && sha256sum app-debug.apk > SHA256SUMS.txt)
 
-          AAB_FILE="android/app/build/outputs/bundle/release/app-release.aab"
-          if [ -f "$AAB_FILE" ] && [ -s "$AAB_FILE" ]; then
-            if [ "$SIGNED" = "true" ]; then
-              AAB_NAME="furquan-ai-v${APP_VERSION}-release.aab"
-            else
-              AAB_NAME="furquan-ai-v${APP_VERSION}-unsigned.aab"
-            fi
-            cp "$AAB_FILE" "${OUT_DIR}/${AAB_NAME}"
-            echo "aab_name=${AAB_NAME}" >> "$GITHUB_OUTPUT"
-          fi
-
-          (cd "$OUT_DIR" && sha256sum *.apk *.aab > SHA256SUMS.txt)
           ls -lh "$OUT_DIR"
           cat "${OUT_DIR}/SHA256SUMS.txt"
           echo "out_dir=${OUT_DIR}" >> "$GITHUB_OUTPUT"
 
-      - name: Upload Android build artifacts
+      - name: Upload app-debug.apk workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: furquan-ai-android-v${{ steps.version.outputs.app_version }}-build-${{ github.run_number }}
-          path: ${{ steps.verify_assets.outputs.out_dir }}/*
+          name: furquan-ai-${{ steps.version.outputs.release_tag }}-apk
+          path: ${{ steps.verify_apk.outputs.out_dir }}/app-debug.apk
           if-no-files-found: error
 
-      - name: Publish GitHub Release
+      - name: Create or update GitHub Release
         id: publish_release
-        continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
           APP_VERSION: ${{ steps.version.outputs.app_version }}
           VERSION_CODE: ${{ steps.version.outputs.version_code }}
+          RELEASE_TAG: ${{ steps.version.outputs.release_tag }}
+          RELEASE_TITLE: ${{ steps.version.outputs.release_title }}
           RELEASE_DATE: ${{ steps.version.outputs.release_date }}
-          SIGNED: ${{ steps.signing.outputs.signed }}
-          OUT_DIR: ${{ steps.verify_assets.outputs.out_dir }}
-          DEBUG_NAME: ${{ steps.verify_assets.outputs.debug_apk_name }}
-          REL_APK_NAME: ${{ steps.verify_assets.outputs.release_apk_name }}
-          AAB_NAME: ${{ steps.verify_assets.outputs.aab_name }}
+          OUT_DIR: ${{ steps.verify_apk.outputs.out_dir }}
         run: |
-          if [[ "${GITHUB_REF_NAME}" == v* ]]; then
-            RELEASE_TAG="${GITHUB_REF_NAME}"
-          else
-            RELEASE_TAG="v${APP_VERSION}-build.${GITHUB_RUN_NUMBER}"
-          fi
-          RELEASE_TITLE="FURQUAN AI v${APP_VERSION}"
-
-          PRIMARY_APK="${REL_APK_NAME:-$DEBUG_NAME}"
-          SIGNING_NOTE=$([ "$SIGNED" = "true" ] && echo "Signed with your configured Android release keystore (Play Store & direct sideload ready)." || echo "Debug APK is signed with Android's debug key for direct phone installation; add release keystore secrets in GitHub Settings to sign production Release APK & AAB.")
-
           NOTES_FILE="${RUNNER_TEMP}/release-notes.md"
           cat <<EOF > "$NOTES_FILE"
-          # FURQUAN AI v${APP_VERSION}
+          # ${RELEASE_TITLE}
 
           **Release Date:** ${RELEASE_DATE}  
+          **App Name:** FURQUAN AI  
           **Package ID:** \`com.furquan.ai\`  
-          **Version Name / Code:** \`${APP_VERSION}\` (\`${VERSION_CODE}\`)  
-          **Minimum Android Version:** Android 7.0 (API 24) · **Target:** Android 16 (API 36)
+          **Version:** \`${APP_VERSION}\` (versionCode \`${VERSION_CODE}\`)  
+          **Minimum Android:** Android 8.0 (API 26) · **Target:** Android 16+
 
-          ## What's New in v${APP_VERSION}
-          - **Firebase Authentication & Firestore Cloud Sync**: Optional Google Sign-In to sync memories, multi-chat history, content plans, and append-only audit logs across devices while staying 100% functional offline via IndexedDB.
-          - **10-Agent Specialized Swarm**: Sequential orchestration across Orchestrator, Planner, Research, Browser Research, Coder, Web Builder, Android Dev, File Assistant, Content Creator, and QA & Security Reviewer with cancel/retry and approval gate.
-          - **Web + Native Android Kotlin Builder**: Live HTML/CSS/JS/React preview with Auto-Fix plus real Kotlin Jetpack Compose Gradle project export.
-          - **AI Content Studio**: Shorts/Reels/YouTube script packages, TTS voiceover preview, visual prompts, Content Calendar, and mandatory user approval gate.
-          - **Android 16 Permissions & Security Guardrails**: Live runtime permission inspector, server-enforced approval policy, HTTPS-only Capacitor transport, and immutable Security Audit Log.
+          ## Download & Install
+          1. Scroll to **Assets** below and download **\`app-debug.apk\`** on your Android device.
+          2. Tap \`app-debug.apk\` and allow **Install unknown apps** when prompted.
+          3. Open **FURQUAN AI**.
 
-          ## Download & Installation Guide
-          1. Scroll to **Assets** below and download **\`${PRIMARY_APK}\`** on your Android phone.
-          2. Tap the downloaded \`.apk\` file and allow **Install unknown apps** if prompted by Android.
-          3. Launch **FURQUAN AI**, then open **Settings → AI & Voice → AI Cloud Backend URL** and enter your hosted server URL to enable cloud Gemini features.
-          4. Verify file integrity using \`SHA256SUMS.txt\`.
-
-          ## Signing Status
-          > ${SIGNING_NOTE}
-
-          ## Compatibility & Known Limitations
-          - **Compatible Devices:** Android 7.0+ smartphones/tablets (tested target Android 16) and modern desktop/mobile browsers (PWA).
-          - **Cloud Backend Required for AI Features:** Installed APKs require pointing to your hosted FURQUAN AI server URL (or local Ollama) for AI inference; built-in Gemini is quota-limited, not unlimited free.
-          - **Android 16 Privacy Boundaries:** Unprivileged apps cannot silently bypass Android runtime permissions or intercept third-party app messages without explicit user consent or a local Companion Bridge.
-
-          ### SHA-256 Checksums
+          ### SHA-256 Checksum
           \`\`\`
           $(cat "${OUT_DIR}/SHA256SUMS.txt")
           \`\`\`
           EOF
 
           if gh release view "$RELEASE_TAG" > /dev/null 2>&1; then
-            gh release upload "$RELEASE_TAG" "${OUT_DIR}"/* --clobber
-            gh release edit "$RELEASE_TAG" --title "$RELEASE_TITLE" --notes-file "$NOTES_FILE" --latest
+            gh release upload "$RELEASE_TAG" "${OUT_DIR}/app-debug.apk" "${OUT_DIR}/SHA256SUMS.txt" --clobber
+            gh release edit "$RELEASE_TAG" \
+              --title "$RELEASE_TITLE" \
+              --notes-file "$NOTES_FILE" \
+              --draft=false \
+              --latest
           else
-            gh release create "$RELEASE_TAG" "${OUT_DIR}"/* \
+            gh release create "$RELEASE_TAG" "${OUT_DIR}/app-debug.apk" "${OUT_DIR}/SHA256SUMS.txt" \
               --title "$RELEASE_TITLE" \
               --notes-file "$NOTES_FILE" \
               --target "${GITHUB_SHA}" \
@@ -294,25 +211,21 @@ jobs:
 
           RELEASE_URL=$(gh release view "$RELEASE_TAG" --json url --jq .url)
           echo "release_url=${RELEASE_URL}" >> "$GITHUB_OUTPUT"
-          echo "release_tag=${RELEASE_TAG}" >> "$GITHUB_OUTPUT"
+          echo "Published GitHub Release: ${RELEASE_URL}"
 
-      - name: Write workflow summary
-        if: always() && steps.verify_assets.outcome == 'success'
+      - name: Write build summary
+        if: always() && steps.verify_apk.outcome == 'success'
         run: |
           {
-            echo "## FURQUAN AI Android Release Build Summary"
+            echo "## FURQUAN AI Android Release Summary"
             echo ""
-            echo "- **Version:** \`v${{ steps.version.outputs.app_version }}\` (versionCode \`${{ steps.version.outputs.version_code }}\`)"
-            echo "- **Debug APK:** \`${{ steps.verify_assets.outputs.debug_apk_name }}\`"
-            if [ -n "${{ steps.verify_assets.outputs.release_apk_name }}" ]; then
-              echo "- **Signed Release APK:** \`${{ steps.verify_assets.outputs.release_apk_name }}\`"
-            fi
-            if [ -n "${{ steps.verify_assets.outputs.aab_name }}" ]; then
-              echo "- **Android App Bundle (AAB):** \`${{ steps.verify_assets.outputs.aab_name }}\`"
-            fi
+            echo "- **Tag:** \`${{ steps.version.outputs.release_tag }}\`"
+            echo "- **Title:** ${{ steps.version.outputs.release_title }}"
+            echo "- **Package ID:** \`com.furquan.ai\`"
+            echo "- **APK Asset:** \`app-debug.apk\`"
             if [ "${{ steps.publish_release.outcome }}" = "success" ]; then
-              echo "- **GitHub Release URL:** ${{ steps.publish_release.outputs.release_url }}"
+              echo "- **GitHub Release:** ${{ steps.publish_release.outputs.release_url }}"
             else
-              echo "- **Release Status:** Build & artifacts succeeded; enable **Read and write permissions** under *Settings → Actions → General* to auto-publish GitHub Releases."
+              echo "- **Release Failed:** Enable **Settings → Actions → General → Workflow permissions → Read and write permissions** and re-run this workflow."
             fi
           } >> "$GITHUB_STEP_SUMMARY"

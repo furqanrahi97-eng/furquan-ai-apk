@@ -3,7 +3,7 @@
 **Release Date:** 2026-12-15  
 **Package ID:** `com.furquan.ai`  
 **Version:** `2.5.0`  
-**Minimum Android Version:** Android 7.0 (API 24) · **Target:** Android 16 (API 36)
+**Minimum Android Version:** Android 8.0 (API 26) · **Target:** Android 16 (API 36)
 
 FURQUAN AI is a personal AI assistant workspace for Android and Web featuring voice interaction (English, Hindi & Hinglish), 10 specialized AI agents, live Web & Native Android Kotlin builders, AI Content Studio, local-first IndexedDB storage, and optional Firebase Google Cloud Sync.
 
@@ -15,7 +15,7 @@ FURQUAN AI is a personal AI assistant workspace for Android and Web featuring vo
 - **10-Agent Specialized Swarm**: Real multi-step orchestration across Orchestrator, Planner, Research, Browser Research, Coder, Web Builder, Android Dev, File Assistant, Content Creator, and QA & Security Reviewer with cancel/retry and approval gate.
 - **Web + Native Android Kotlin Studio**: Build interactive web apps with live preview and Auto-Fix, or generate real Kotlin Jetpack Compose Android projects with Gradle error diagnosis and ZIP export.
 - **AI Content Studio & Calendar**: Generate Shorts, Reels, YouTube, and Post packages with TTS voiceover preview, visual prompts, captions/hashtags, and a mandatory approval gate.
-- **Android 16 Release Hardening**: Enforced HTTPS-only transport in Capacitor, added HTTP security headers on Express, hardened `.gitignore`, and automated versioned APK + AAB + `SHA256SUMS.txt` builds via GitHub Actions.
+- **Android 16 Release Hardening**: Enforced HTTPS-only transport in Capacitor, added HTTP security headers on Express, hardened `.gitignore`, and automated versioned `app-debug.apk` + `SHA256SUMS.txt` releases via GitHub Actions.
 
 ---
 
@@ -32,8 +32,8 @@ FURQUAN AI is a personal AI assistant workspace for Android and Web featuring vo
 
 ## Installation Guide (Android)
 
-1. Open the **Assets** section on the [GitHub Release page](https://github.com/furqanrahi97-eng/furquan-ai-apk/releases/latest) from your Android phone.
-2. Download **`furquan-ai-v2.5.0-release.apk`** (if release signing secrets are configured) or **`furquan-ai-v2.5.0-debug.apk`**.
+1. Open the **Assets** section on the [GitHub Release page](https://github.com/furqanrahi97-eng/furquan-ai-apk/releases/tag/v2.5.0) from your Android phone.
+2. Download **`app-debug.apk`**.
 3. Tap the downloaded APK and allow **Install unknown apps** if prompted by Android.
 4. Launch **FURQUAN AI** and configure **Settings → AI & Voice → AI Cloud Backend URL** with your hosted server URL to connect cloud Gemini features.
 5. Optionally verify the download checksum against `SHA256SUMS.txt`.
@@ -42,9 +42,9 @@ FURQUAN AI is a personal AI assistant workspace for Android and Web featuring vo
 
 ## Compatibility
 
-- **Android:** Android 7.0 (API 24) through Android 16 (API 36)
+- **Android:** Android 8.0 (API 26) through Android 16 (API 36)
 - **Web / Desktop:** Chrome, Edge, Brave, Safari (PWA installable)
-- **APK & AAB Artifacts:** Built automatically by `.github/workflows/build-apk.yml` on GitHub Actions (`ubuntu-latest`, Java 21, Capacitor 9.2.0)
+- **APK Artifact:** Built automatically by `.github/workflows/build-apk.yml` on GitHub Actions (`ubuntu-latest`, Node 24, Java 21, Capacitor 9.2.0)
 
 ---
 
